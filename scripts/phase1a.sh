@@ -1,9 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$ROOT"
-COMPOSE=(docker compose -f apps/phase1a/compose.yaml --project-directory apps/phase1a)
+
+# Checkout-specific project name: one shared implementation, so validate, up, status,
+# logs, run, smoke and down all address this checkout's stack and nothing else.
+if ! PROJECT_NAME="$(python3 "$ROOT/scripts/phase1a_project.py")"; then
+    printf 'phase1a: cannot derive a Compose project name; Python 3.11+ is required\n' >&2
+    exit 1
+fi
+export NEXUS_PHASE1A_COMPOSE_PROJECT="$PROJECT_NAME"
+COMPOSE=(docker compose -f apps/phase1a/compose.yaml --project-directory apps/phase1a --project-name "$PROJECT_NAME")
 
 show_diagnostics() {
     local description output status
@@ -36,14 +44,20 @@ Usage: scripts/phase1a.sh COMMAND [ARG]
   reset                 Clear demo fault state
   logs                  Follow OpenTelemetry Collector stdout proof
   smoke                 Run all scenarios twice and assert Collector signals
-  down                  Stop and remove the stack
+  down                  Stop and remove this checkout's stack
+  project               Print this checkout's Compose project name
+
+Every command uses a checkout-specific Compose project name.
+Override it with NEXUS_PHASE1A_COMPOSE_PROJECT=<name> (lowercase letters, digits,
+hyphens or underscores). The override must be used for every command that touches
+the stack; scripts/phase1a_smoke.py inherits it from the environment.
 EOF
 }
 
 command="${1:-help}"
 case "$command" in
     validate)
-        docker compose -f apps/phase1a/compose.yaml --project-directory apps/phase1a config --quiet
+        "${COMPOSE[@]}" config --quiet
         ;;
     up)
         "${COMPOSE[@]}" up --build --detach --wait --wait-timeout 180
@@ -93,6 +107,9 @@ PY
         ;;
     down)
         "${COMPOSE[@]}" down --remove-orphans --volumes
+        ;;
+    project)
+        printf '%s\n' "$PROJECT_NAME"
         ;;
     help|-h|--help)
         usage

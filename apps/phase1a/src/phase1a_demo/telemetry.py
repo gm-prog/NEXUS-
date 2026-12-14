@@ -19,6 +19,13 @@ from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
+# OpenTelemetry SDK 1.38.0: ``OTLPLogExporter(timeout=...)`` takes seconds and bounds one
+# export attempt; ``BatchLogRecordProcessor(export_timeout_millis=...)`` takes milliseconds
+# and bounds one background batch export. Both are explicit so an unreachable Collector
+# cannot extend a request path or an unbounded shutdown.
+LOG_EXPORT_TIMEOUT_SECONDS = 5.0
+LOG_EXPORT_TIMEOUT_MILLIS = 5000
+
 
 class JsonFormatter(logging.Formatter):
     """Emit safe JSON records with active trace correlation when available."""
@@ -90,7 +97,9 @@ class Telemetry:
                 OTLPMetricExporter(endpoint=endpoint, insecure=True), export_interval_millis=1000
             )
             self.meter_provider = MeterProvider(resource=resource, metric_readers=[metric_reader])
-            otlp_log_exporter = OTLPLogExporter(endpoint=endpoint, insecure=True)
+            otlp_log_exporter = OTLPLogExporter(
+                endpoint=endpoint, insecure=True, timeout=LOG_EXPORT_TIMEOUT_SECONDS
+            )
             trace.set_tracer_provider(self.tracer_provider)
             metrics.set_meter_provider(self.meter_provider)
         else:
@@ -108,7 +117,7 @@ class Telemetry:
                     otlp_log_exporter,
                     schedule_delay_millis=1000,
                     max_export_batch_size=512,
-                    export_timeout_millis=5000,
+                    export_timeout_millis=LOG_EXPORT_TIMEOUT_MILLIS,
                     max_queue_size=2048,
                 )
             )
@@ -118,7 +127,11 @@ class Telemetry:
         else:
             self.logger_provider = LoggerProvider(resource=resource)
             if log_exporter is not None:
-                self.logger_provider.add_log_record_processor(BatchLogRecordProcessor(log_exporter))
+                self.logger_provider.add_log_record_processor(
+                    BatchLogRecordProcessor(
+                        log_exporter, export_timeout_millis=LOG_EXPORT_TIMEOUT_MILLIS
+                    )
+                )
                 self.logger.addHandler(
                     LoggingHandler(level=logging.INFO, logger_provider=self.logger_provider)
                 )
@@ -155,7 +168,12 @@ class Telemetry:
         self.logger.log(level, message, extra=attributes)
 
     async def flush_logs(self) -> None:
-        """Flush queued logs without blocking the async service event loop."""
+        """Force an explicit flush without blocking the async service event loop.
+
+        HTTP request paths do not call this. Responses are never coupled to Collector
+        export success; the batch processor exports asynchronously and lifecycle
+        shutdown performs the bounded final flush.
+        """
         flushed = await asyncio.to_thread(self.logger_provider.force_flush, timeout_millis=2000)
         if not flushed:
             raise RuntimeError("OpenTelemetry log force-flush did not complete")

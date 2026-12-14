@@ -2,15 +2,27 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
+from collections.abc import Callable
 from typing import Any
 
 import httpx
 from fastapi import FastAPI
-from opentelemetry.sdk._logs.export import InMemoryLogExporter
+from opentelemetry.sdk._logs.export import InMemoryLogExporter, LogExporter
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 
 from phase1a_demo.app import create_app
 from phase1a_demo.telemetry import Telemetry
+
+
+class FailingLogExporter(LogExporter):
+    """Exporter that always fails, like an unreachable Collector endpoint."""
+
+    def export(self, batch: Any) -> None:
+        msg = "collector unavailable"
+        raise RuntimeError(msg)
+
+    def shutdown(self) -> None:
+        return None
 
 
 class ServiceRouter(httpx.AsyncBaseTransport):
@@ -19,8 +31,13 @@ class ServiceRouter(httpx.AsyncBaseTransport):
         self.calls: list[tuple[str, str, str, dict[str, str]]] = []
         self.overrides: dict[tuple[str, str], int] = {}
         self.failures: set[tuple[str, str]] = set()
+        # One-shot callbacks run immediately before a downstream response is produced,
+        # so a test can change gateway state while the request awaits its response.
+        self.before_response: list[Callable[[], None]] = []
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        if self.before_response:
+            self.before_response.pop(0)()
         host = request.url.host
         self.calls.append((host, request.method, request.url.path, dict(request.headers)))
         key = (host, request.url.path)
@@ -422,5 +439,127 @@ def test_controls_are_disabled_without_explicit_demo_mode() -> None:
         finally:
             await client.aclose()
             app.state.telemetry.shutdown()
+
+    run(scenario())
+
+
+def test_gateway_downstream_failure_records_one_observed_503_decision() -> None:
+    async def scenario() -> None:
+        reader = InMemoryMetricReader()
+        apps, router, client = await environment({"api-gateway": reader})
+        gateway = httpx.AsyncClient(transport=httpx.ASGITransport(app=apps["api-gateway"]))
+        try:
+            apps["api-gateway"].state.gateway.update(rate_limit=100, scenario_index=98)
+            router.failures.add(("order-service", "/api/v1/orders"))
+            response = await gateway.post("http://gateway/api/v1/orders", json={})
+            assert response.status_code == 503
+            assert response.json() == {"error": "downstream_unavailable"}
+            decisions = metric_points(reader, "nexus.gateway.http.rate_limit.decisions")
+            assert [
+                (attrs["nexus.decision_class"], attrs["http.response.status_code"], point.value)
+                for _, point, attrs in decisions
+            ] == [("http_5xx", 503, 1)]
+            assert all(
+                attrs["nexus.provenance"] == "observed_http_request" for _, _, attrs in decisions
+            )
+        finally:
+            await gateway.aclose()
+            await client.aclose()
+            for app in apps.values():
+                app.state.telemetry.shutdown()
+
+    run(scenario())
+
+
+def test_gateway_keeps_admission_rate_limit_state_across_downstream_await() -> None:
+    async def scenario() -> None:
+        reader = InMemoryMetricReader()
+        apps, router, client = await environment({"api-gateway": reader})
+        gateway = httpx.AsyncClient(transport=httpx.ASGITransport(app=apps["api-gateway"]))
+        state = apps["api-gateway"].state.gateway
+        try:
+            # Admitted while the rate limit is active, then reset during the downstream call.
+            state.update(rate_limit=100, scenario_index=98)
+            router.before_response.append(lambda: state.update(rate_limit=10000))
+            response = await gateway.post("http://gateway/api/v1/orders", json={})
+            assert response.status_code == 200
+            decisions = metric_points(reader, "nexus.gateway.http.rate_limit.decisions")
+            assert [
+                (attrs["nexus.decision_class"], attrs["http.response.status_code"], point.value)
+                for _, point, attrs in decisions
+            ] == [("forwarded", 200, 1)]
+            assert state["rate_limit"] == 10000
+
+            # Admitted while the rate limit is inactive: the later activation must not
+            # retroactively count this request as a rate-limited decision.
+            state.update(rate_limit=10000, scenario_index=0)
+            router.before_response.append(lambda: state.update(rate_limit=100))
+            healthy = await gateway.post("http://gateway/api/v1/orders", json={})
+            assert healthy.status_code == 200
+            after = metric_points(reader, "nexus.gateway.http.rate_limit.decisions")
+            assert sum(point.value for _, point, _ in after) == 1
+        finally:
+            await gateway.aclose()
+            await client.aclose()
+            for app in apps.values():
+                app.state.telemetry.shutdown()
+
+    run(scenario())
+
+
+def test_telemetry_flush_failure_cannot_replace_scenario_response(monkeypatch: Any) -> None:
+    async def failing_flush(self: Telemetry) -> None:
+        msg = "OpenTelemetry log force-flush did not complete"
+        raise RuntimeError(msg)
+
+    monkeypatch.setattr(Telemetry, "flush_logs", failing_flush)
+
+    async def scenario() -> None:
+        exporters = {
+            name: FailingLogExporter()
+            for name in [
+                "api-gateway",
+                "checkout-service",
+                "order-service",
+                "payment-service",
+                "payco-mock",
+            ]
+        }
+        apps, _, client = await environment(log_exporters=exporters)
+        gateway = httpx.AsyncClient(transport=httpx.ASGITransport(app=apps["api-gateway"]))
+        headers = {"authorization": "Bearer unit-test-token"}
+        try:
+            triggered = await gateway.post(
+                "http://gateway/__demo__/trigger/INC-001", headers=headers
+            )
+            assert triggered.status_code == 200
+            controlled = await gateway.post(
+                "http://gateway/api/v1/checkout",
+                json={},
+                headers={"x-nexus-scenario": "INC-001"},
+            )
+            assert controlled.status_code == 500
+            assert controlled.json() == {
+                "error": "payment_charge_failed",
+                "service": "payment-service",
+            }
+
+            assert (await gateway.post("http://gateway/api/v1/orders", json={})).status_code == 200
+
+            assert (
+                await gateway.post("http://gateway/__demo__/trigger/INC-005", headers=headers)
+            ).status_code == 200
+            timeout = await gateway.post(
+                "http://gateway/api/v1/checkout",
+                json={},
+                headers={"x-nexus-scenario": "INC-005"},
+            )
+            assert timeout.status_code == 504
+            assert timeout.json()["logical_latency_ms"] == 30000
+        finally:
+            await gateway.aclose()
+            await client.aclose()
+            for app in apps.values():
+                app.state.telemetry.shutdown()
 
     run(scenario())

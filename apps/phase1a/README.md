@@ -5,7 +5,7 @@ This project is an isolated, synthetic local demo for exactly four application s
 ## Prerequisites and isolated environment
 
 - Docker Engine and Docker Compose v2 for the complete multi-process demo.
-- Python 3.11+ for the black-box smoke script.
+- Python 3.11+ for the script wrapper (Compose project name) and the black-box smoke runner.
 - `uv` 0.13.0 for app lock verification/tests. The repository root lock and Phase 0 dependencies are unchanged.
 
 From the repository root:
@@ -37,6 +37,14 @@ scripts/phase1a.sh logs
 scripts/phase1a.sh down
 ```
 
+Each checkout uses its own Compose project name, so two checkouts on one Docker host cannot start, inspect, log from, or remove each other's stack. `scripts/phase1a.sh project` prints the name, which is `nexus-phase1a-` plus a short hash of the canonical checkout path. The same name is applied to `validate`, `up`, `status`, `logs`, `run`, `smoke` and `down`, and `scripts/phase1a_smoke.py` resolves it the same way, including log reads. To use an explicit name, set it for every command that touches the stack:
+
+```bash
+NEXUS_PHASE1A_COMPOSE_PROJECT=nexus-phase1a-shared scripts/phase1a.sh up
+```
+
+The override must be a lowercase Compose project name; an invalid value fails instead of silently falling back. Do not use global Docker cleanup commands such as `docker system prune` to remove this stack.
+
 `scripts/phase1a.sh smoke` performs Compose validation by startup, runs all cases twice, checks OTLP signal output, and leaves the stack running for inspection. `down` removes the containers and network; there is no volume or durable telemetry store. Smoke execution uses bounded HTTP timeouts and virtual scenario timing, not long sleeps. The Collector output is ephemeral container stdout; inspect it with `scripts/phase1a.sh logs` and clear it with `down` followed by a fresh `up`.
 
 The only host-published application port is `127.0.0.1:8000` for the gateway. Backend services and `payco-mock` have no host port. The Compose bridge is private to the project. Demo controls require `NEXUS_DEMO_MODE=true` and the local-only bearer value `local-demo-only`; these are synthetic defaults, not credentials. Do not reuse them outside this demo.
@@ -65,7 +73,7 @@ All scenario observations are marked synthetic. The demo does not query GitHub, 
 
 The services export OTLP gRPC to the pinned Collector on the private Compose network. The Collector enables traces, metrics, and logs pipelines and the `debug` exporter only. Its output is visible through `docker compose logs`; no remote exporter, file sink, database, or persistent volume is configured.
 
-Service resources include `service.name`, `service.version`, and `deployment.environment.name=nexus-local-demo`. Log export uses a batch processor; scenario-critical records are explicitly force-flushed off the async event loop before their response, and provider shutdown flushes the remaining queue. Server middleware creates spans and bounded request-count/duration metrics. Explicit client spans inject W3C Trace Context on actual HTTP requests. Structured JSON logs carry `service.name` and active `trace_id`/`span_id`; request payloads are not logged. Synthetic percentage observations remain in `nexus.fixture.synthetic.rate_percent` (unit `%`); INC-005 virtual latency uses the separate `nexus.demo.synthetic.logical_latency` histogram (unit `ms`) and is recorded only when PayCo mock returns 504. Its 30,000 ms sample is logical, not elapsed wall time, and no success-rate denominator is inferred. For INC-006, the 95/3/2 model distribution is recorded only in `nexus.demo.synthetic.gateway.modeled_request_decisions` with explicit synthetic provenance; real gateway decisions are separately counted by `nexus.gateway.http.rate_limit.decisions` only on actual HTTP proxy requests. 429 and 5xx classifications are separate.
+Service resources include `service.name`, `service.version`, and `deployment.environment.name=nexus-local-demo`. Log export uses a batch processor that exports asynchronously; no scenario or control HTTP response depends on Collector export success. The OTLP log exporter uses an explicit five-second export timeout (`timeout=5.0`, seconds) and each background batch export is bounded by `export_timeout_millis=5000`, both from the pinned OpenTelemetry 1.38.0 API. Provider shutdown force-flushes the remaining queue within its own bound. Telemetry export failure therefore degrades evidence, and cannot replace a valid scenario response with HTTP 500. Server middleware creates spans and bounded request-count/duration metrics. Explicit client spans inject W3C Trace Context on actual HTTP requests. Structured JSON logs carry `service.name` and active `trace_id`/`span_id`; request payloads are not logged. Synthetic percentage observations remain in `nexus.fixture.synthetic.rate_percent` (unit `%`); INC-005 virtual latency uses the separate `nexus.demo.synthetic.logical_latency` histogram (unit `ms`) and is recorded only when PayCo mock returns 504. Its 30,000 ms sample is logical, not elapsed wall time, and no success-rate denominator is inferred. For INC-006, the 95/3/2 model distribution is recorded only in `nexus.demo.synthetic.gateway.modeled_request_decisions` with explicit synthetic provenance; real gateway decisions are separately counted by `nexus.gateway.http.rate_limit.decisions` only on actual HTTP proxy requests. 429 and 5xx classifications are separate.
 
 A complete proof run is:
 
@@ -75,7 +83,9 @@ scripts/phase1a.sh logs
 scripts/phase1a.sh down
 ```
 
-Before any health/scenario traffic, the smoke runner captures a UTC cutoff and polls timestamped Collector output with Compose `logs --since`. It parses service resources inside each OTLP signal block and requires the explicit matrix: all five services for traces and metrics; `api-gateway`, `checkout-service`, `payment-service`, and `payco-mock` for logs. `order-service` intentionally emits no scenario business log. Missing, stale, or wrongly associated signal/service evidence fails the bounded poll.
+`--verify-telemetry` is only accepted with `--scenario all`, because the Collector matrix is defined for the complete scenario set; a single-scenario run has no scenario-specific signal or service expectations. The command exits with status 2 before touching the stack when the combination is invalid.
+
+Before any health/scenario traffic, the smoke runner captures a UTC cutoff and polls timestamped Collector output with Compose `logs --since` for this checkout's project. It parses service resources inside each OTLP signal block and requires the explicit matrix: all five services for traces and metrics; `api-gateway`, `checkout-service`, `payment-service`, and `payco-mock` for logs. `order-service` intentionally emits no scenario business log. Missing, stale, or wrongly associated signal/service evidence fails the bounded poll.
 
 ## Reset and limitations
 

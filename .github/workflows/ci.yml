@@ -91,9 +91,11 @@ jobs:
         if: matrix.python-version == '3.12'
         run: scripts/phase1a.sh smoke
 
+      # Uses the same checkout-specific project name as validate/up/smoke, so cleanup
+      # cannot remove another checkout's stack. Never use global Docker cleanup here.
       - name: Always clean up Phase 1A Compose stack
         if: always() && matrix.python-version == '3.12'
-        run: docker compose -f apps/phase1a/compose.yaml --project-directory apps/phase1a down --remove-orphans --volumes
+        run: scripts/phase1a.sh down
 
   package:
     name: Wheel smoke test

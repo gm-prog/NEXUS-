@@ -203,7 +203,9 @@ scripts/phase1a.sh logs
 scripts/phase1a.sh down
 ```
 
-This local demo covers only INC-001, INC-005 and INC-006 and exports ephemeral OTLP proof to local Collector stdout. It does not change the Phase 0 benchmark CLI contract. See [Phase 1A Status](docs/development/phase-1a-status.md) for the exact verification state.
+Every command uses a checkout-specific Compose project name (`scripts/phase1a.sh project` prints it; `NEXUS_PHASE1A_COMPOSE_PROJECT` overrides it), so a script or CI cleanup step cannot address another checkout's stack. The smoke runner keeps its own bounded Collector checks and accepts `--verify-telemetry` only with `--scenario all`. Telemetry export is asynchronous and is not coupled to HTTP responses; a Collector failure degrades evidence but does not change a scenario response.
+
+This local demo covers only INC-001, INC-005 and INC-006 and exports ephemeral OTLP proof to local Collector stdout. It does not change the Phase 0 benchmark CLI contract. See [Phase 1A Status](docs/development/phase-1a-status.md) for the exact verification state: hosted Compose smoke passed at commit `85fa998` in CI run `49384726745`, but the next exact-head CI run for the current remediation commit and local WSL verification are still pending.
 
 ### Command Contract
 

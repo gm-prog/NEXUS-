@@ -16,19 +16,29 @@ import urllib.error
 import urllib.request
 from collections import Counter
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
-from phase1a_collector import wait_for_collector_evidence
+SCRIPT_DIR = Path(__file__).resolve().parent
+REPO_ROOT = SCRIPT_DIR.parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from phase1a_collector import wait_for_collector_evidence  # noqa: E402
+from phase1a_project import project_name  # noqa: E402
 
 BASE_URL = os.environ.get("NEXUS_PHASE1A_URL", "http://127.0.0.1:8000")
 TOKEN = os.environ.get("NEXUS_DEMO_TOKEN", "local-demo-only")
+PROJECT_NAME = project_name(REPO_ROOT)
 COMPOSE = [
     "docker",
     "compose",
     "-f",
-    "apps/phase1a/compose.yaml",
+    str(REPO_ROOT / "apps/phase1a/compose.yaml"),
     "--project-directory",
-    "apps/phase1a",
+    str(REPO_ROOT / "apps/phase1a"),
+    "--project-name",
+    PROJECT_NAME,
 ]
 
 
@@ -172,16 +182,29 @@ def verify_collector(since: datetime) -> None:
     )
 
 
-def main() -> int:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse and validate the CLI contract before any network or Docker access."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--scenario", choices=["INC-001", "INC-005", "INC-006", "all"], default="all"
     )
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--verify-telemetry", action="store_true")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.repeat < 1 or args.repeat > 5:
         parser.error("--repeat must be between 1 and 5")
+    # The Collector matrix covers all three scenarios; a single-scenario run has no
+    # scenario-specific signal/service expectations, so it cannot verify telemetry.
+    if args.verify_telemetry and args.scenario != "all":
+        parser.error(
+            "--verify-telemetry requires --scenario all; "
+            "the Collector matrix is defined for the complete scenario set"
+        )
+    return args
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
     try:
         wait_ready()
         # Set the freshness cutoff immediately before topology/scenario smoke traffic.
