@@ -37,7 +37,7 @@ scripts/phase1a.sh logs
 scripts/phase1a.sh down
 ```
 
-Each checkout uses its own Compose project name, so two checkouts on one Docker host cannot start, inspect, log from, or remove each other's stack. `scripts/phase1a.sh project` prints the name, which is `nexus-phase1a-` plus a short hash of the canonical checkout path. The same name is applied to `validate`, `up`, `status`, `logs`, `run`, `smoke` and `down`, and `scripts/phase1a_smoke.py` resolves it the same way, including log reads. To use an explicit name, set it for every command that touches the stack:
+Each checkout uses its own Compose project name, and the API gateway receives a dynamically assigned host port bound to loopback. `reset`, scenario traffic, and smoke health checks use the gateway URL resolved from that checkout's Compose configuration; the command fails if its gateway is missing, unhealthy, or lacks a loopback binding. Collector reads use the same Compose project name. `scripts/phase1a.sh project` prints `nexus-phase1a-` plus a short hash of the canonical checkout path. Windows drive paths, Git Bash `/c/...`, and equivalent WSL `/mnt/c/...` paths share a case-insensitive identity. POSIX paths preserve case, so `/work/Repo` and `/work/repo` remain distinct. The same project selection is applied to `validate`, `up`, `status`, `logs`, `run`, `smoke` and `down`. To use an explicit name, set it for every command that touches the stack:
 
 ```bash
 NEXUS_PHASE1A_COMPOSE_PROJECT=nexus-phase1a-shared scripts/phase1a.sh up
@@ -47,7 +47,7 @@ The override must be a lowercase Compose project name; an invalid value fails in
 
 `scripts/phase1a.sh smoke` performs Compose validation by startup, runs all cases twice, checks OTLP signal output, and leaves the stack running for inspection. `down` removes the containers and network; there is no volume or durable telemetry store. Smoke execution uses bounded HTTP timeouts and virtual scenario timing, not long sleeps. The Collector output is ephemeral container stdout; inspect it with `scripts/phase1a.sh logs` and clear it with `down` followed by a fresh `up`.
 
-The only host-published application port is `127.0.0.1:8000` for the gateway. Backend services and `payco-mock` have no host port. The Compose bridge is private to the project. Demo controls require `NEXUS_DEMO_MODE=true` and the local-only bearer value `local-demo-only`; these are synthetic defaults, not credentials. Do not reuse them outside this demo.
+The only host-published application port is the gateway's dynamically assigned port on `127.0.0.1`; backend services and `payco-mock` have no host port. The Compose bridge is private to the project. Demo controls require `NEXUS_DEMO_MODE=true` and the local-only bearer value `local-demo-only`; these are synthetic defaults, not credentials. Do not reuse them outside this demo. Checkout identity, Compose resources, API traffic, and Collector evidence are project-scoped; complete isolation is claimed only when the two-project Docker integration test and full telemetry smoke pass.
 
 ## HTTP routes
 

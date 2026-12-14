@@ -25,9 +25,9 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from phase1a_collector import wait_for_collector_evidence  # noqa: E402
+from phase1a_gateway import gateway_url  # noqa: E402
 from phase1a_project import project_name  # noqa: E402
 
-BASE_URL = os.environ.get("NEXUS_PHASE1A_URL", "http://127.0.0.1:8000")
 TOKEN = os.environ.get("NEXUS_DEMO_TOKEN", "local-demo-only")
 PROJECT_NAME = project_name(REPO_ROOT)
 COMPOSE = [
@@ -50,7 +50,10 @@ def request(
     if control:
         headers["authorization"] = f"Bearer {TOKEN}"
     req = urllib.request.Request(
-        BASE_URL + path, data=data, headers=headers, method="POST" if data is not None else "GET"
+        os.environ["NEXUS_PHASE1A_URL"] + path,
+        data=data,
+        headers=headers,
+        method="POST" if data is not None else "GET",
     )
     try:
         with urllib.request.urlopen(req, timeout=3) as response:
@@ -125,7 +128,7 @@ def request_with_scenario(
 ) -> tuple[int, dict[str, Any]]:
     data = json.dumps(body).encode()
     req = urllib.request.Request(
-        BASE_URL + path,
+        os.environ["NEXUS_PHASE1A_URL"] + path,
         data=data,
         headers={"content-type": "application/json", "x-nexus-scenario": case_id},
         method="POST",
@@ -206,6 +209,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     try:
+        os.environ["NEXUS_PHASE1A_URL"] = gateway_url()
         wait_ready()
         # Set the freshness cutoff immediately before topology/scenario smoke traffic.
         smoke_started_at = datetime.now(UTC)

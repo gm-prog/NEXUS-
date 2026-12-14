@@ -27,9 +27,15 @@ def _environment(**overrides: str) -> dict[str, str]:
 
 
 def test_normalize_path_agrees_for_windows_and_posix_spellings() -> None:
-    assert normalize_path("C:\\Users\\Name\\Repo") == "/c/users/name/repo"
+    assert normalize_path("C:\\Users\\Name\\Repo") == "win:c:/users/name/repo"
+    assert normalize_path("/c/Users/Name/Repo") == "win:c:/users/name/repo"
+    assert normalize_path("/mnt/c/Users/Name/Repo") == "win:c:/users/name/repo"
     assert normalize_path("/home/name/repo/") == "/home/name/repo"
     assert normalize_path("\\home\\name\\repo") == "/home/name/repo"
+
+
+def test_posix_path_identity_preserves_case_and_distinct_directories() -> None:
+    assert normalize_path("/work/Repo") != normalize_path("/work/repo")
 
 
 def test_project_name_is_stable_and_valid_for_one_checkout(tmp_path: Path) -> None:
@@ -47,6 +53,15 @@ def test_project_name_differs_per_checkout(tmp_path: Path) -> None:
     first.mkdir()
     second.mkdir()
     assert project_name(first, environ={}) != project_name(second, environ={})
+
+
+def test_windows_git_bash_and_wsl_checkout_names_match() -> None:
+    identities = [
+        project_name(r"C:\Users\Name\Repo", environ={}),
+        project_name("/c/Users/Name/Repo", environ={}),
+        project_name("/mnt/c/Users/Name/Repo", environ={}),
+    ]
+    assert len(set(identities)) == 1
 
 
 def test_explicit_override_wins_and_invalid_override_fails(tmp_path: Path) -> None:

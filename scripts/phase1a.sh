@@ -50,7 +50,8 @@ Usage: scripts/phase1a.sh COMMAND [ARG]
 Every command uses a checkout-specific Compose project name.
 Override it with NEXUS_PHASE1A_COMPOSE_PROJECT=<name> (lowercase letters, digits,
 hyphens or underscores). The override must be used for every command that touches
-the stack; scripts/phase1a_smoke.py inherits it from the environment.
+the stack; scripts/phase1a_smoke.py inherits it from the environment. The gateway
+uses a dynamically assigned loopback port resolved from this project's Compose stack.
 EOF
 }
 
@@ -74,11 +75,14 @@ case "$command" in
         python3 scripts/phase1a_smoke.py --scenario "$scenario" "$@"
         ;;
     reset)
-        python3 - <<'PY'
+        gateway_url="$(python3 scripts/phase1a_gateway.py)"
+        python3 - "$gateway_url" <<'PY'
 import json
+import sys
 import urllib.request
+base_url = sys.argv[1]
 request = urllib.request.Request(
-    "http://127.0.0.1:8000/__demo__/reset",
+    f"{base_url}/__demo__/reset",
     data=b"{}",
     headers={"content-type": "application/json", "authorization": "Bearer local-demo-only"},
     method="POST",

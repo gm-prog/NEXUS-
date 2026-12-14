@@ -27,7 +27,9 @@ PREFIX = "nexus-phase1a"
 ENV_OVERRIDE = "NEXUS_PHASE1A_COMPOSE_PROJECT"
 DIGEST_LENGTH = 12
 _VALID_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
-_DRIVE_PREFIX = re.compile(r"^([a-z]):/(.*)$")
+_DRIVE_PREFIX = re.compile(r"^([a-z]):/(.*)$", re.IGNORECASE)
+_GIT_BASH_PREFIX = re.compile(r"^/([a-z])/(.*)$", re.IGNORECASE)
+_WSL_PREFIX = re.compile(r"^/mnt/([a-z])/(.*)$", re.IGNORECASE)
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent
 
@@ -35,18 +37,29 @@ REPO_ROOT = SCRIPT_DIR.parent
 def normalize_path(value: str) -> str:
     """Normalize a path string so bash and Python hash the same checkout identically.
 
-    Git Bash reports ``/c/Users/name`` where Python reports ``C:\\Users\\name``. Both
-    become ``/c/users/name``; POSIX paths only lose case, backslashes and trailing
-    separators.
+    Windows drive paths, Git Bash ``/c/...`` paths, and WSL ``/mnt/c/...`` paths
+    share a case-insensitive Windows identity. POSIX paths retain their case.
     """
-    normalized = value.replace("\\", "/").lower()
+    normalized = value.replace("\\", "/")
     drive = _DRIVE_PREFIX.match(normalized)
-    if drive:
-        normalized = f"/{drive.group(1)}/{drive.group(2)}"
+    git_bash = _GIT_BASH_PREFIX.match(normalized)
+    wsl = _WSL_PREFIX.match(normalized)
+    windows = drive or git_bash or wsl
+    if windows:
+        normalized = f"win:{windows.group(1).lower()}:/{windows.group(2)}".casefold()
+    elif normalized.startswith("//"):
+        normalized = "//" + normalized[2:].rstrip("/")
     return normalized.rstrip("/") or "/"
 
 
 def canonical_checkout_path(checkout: str | Path) -> str:
+    value = os.fspath(checkout)
+    if (
+        _DRIVE_PREFIX.match(value.replace("\\", "/"))
+        or _GIT_BASH_PREFIX.match(value.replace("\\", "/"))
+        or _WSL_PREFIX.match(value.replace("\\", "/"))
+    ):
+        return normalize_path(value)
     return normalize_path(os.path.realpath(Path(checkout).resolve()))
 
 
