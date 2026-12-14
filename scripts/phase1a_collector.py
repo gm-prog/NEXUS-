@@ -11,12 +11,17 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
+# The pinned Collector (otel/opentelemetry-collector-contrib:0.162.0) debug exporter at
+# `verbosity: detailed` prints the log resource block header in the singular form
+# (`ResourceLog #0`), while traces and metrics stay plural (`ResourceSpans #0`,
+# `ResourceMetrics #0`). Both log spellings map to the same logical signal.
 SIGNALS = {
     "ResourceSpans": "traces",
     "ResourceMetrics": "metrics",
     "ResourceLogs": "logs",
+    "ResourceLog": "logs",
 }
-SIGNAL_HEADER = re.compile(r"\b(ResourceSpans|ResourceMetrics|ResourceLogs)\s+#\d+\b")
+SIGNAL_HEADER = re.compile(r"\b(ResourceSpans|ResourceMetrics|ResourceLogs|ResourceLog)\s+#\d+\b")
 TIMESTAMP = re.compile(r"(?<!\d)(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)")
 SERVICE_NAME = re.compile(r"service\.name:\s*Str\(([^()]*)\)")
 RESOURCE_START = re.compile(r"\bResource attributes:\s*")
@@ -97,6 +102,19 @@ def parse_collector_evidence(
     return found
 
 
+def signal_block_counts(output: str) -> dict[str, int]:
+    """Count total signal resource blocks per logical signal, merging header aliases.
+
+    ``SIGNALS`` holds one entry per header spelling, so two spellings can share a logical
+    signal. Counting per header token would overwrite one count with the other; count per
+    logical signal instead.
+    """
+    counts = dict.fromkeys(SIGNALS.values(), 0)
+    for match in SIGNAL_HEADER.finditer(output):
+        counts[SIGNALS[match.group(1)]] += 1
+    return counts
+
+
 def missing_signal_services(
     found: Mapping[str, set[str]], expected: Mapping[str, frozenset[str]] = EXPECTED_SIGNAL_SERVICES
 ) -> dict[str, list[str]]:
@@ -162,11 +180,6 @@ def wait_for_collector_evidence(
             return found
         remaining = deadline - polling.monotonic()
         if remaining <= 0:
-            block_counts = {
-                signal: sum(
-                    1 for match in SIGNAL_HEADER.finditer(output) if match.group(1) == marker
-                )
-                for marker, signal in SIGNALS.items()
-            }
+            block_counts = signal_block_counts(output)
             raise CollectorEvidenceTimeout(polling.timeout_seconds, missing, found, block_counts)
         polling.sleep(min(polling.poll_interval, remaining))
