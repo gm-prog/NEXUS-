@@ -66,7 +66,7 @@ Update source manifests/locks and run full checks for version changes; do not ed
 
 Treat telemetry, source, tickets, commits, model outputs, and user strings as untrusted until validated. Enforce authorization at runtime boundaries; model output cannot authorize. Keep ground truth and post-cutoff records outside investigator view. Use typed inputs, bounded sizes/time, parameterized database access, allowlists, and redaction. Never put production credentials into demo or remediation containers. Investigation remains read-only; remediation requires isolated human-reviewed execution; provider writes are later and separately authorized.
 
-These are requirements unless current implementation and exact verification evidence are cited. Reference baselines: NIST SSDF 1.1, OWASP ASVS 5.0.0, OWASP API Security Top 10, and NEXUS threat/permission models.
+These are requirements unless current implementation and exact verification evidence are cited. Reference baselines: NIST SSDF 1.1; OWASP ASVS 5.0.0; OWASP API Security Top 10; NIST AI RMF Generative AI Profile (NIST AI 600-1); OWASP LLM Application Top 10 (2026); OWASP Top 10 for Agentic Applications (2026); and OWASP Agent Control Standard (ACS). These are design/review references, not proof of implementation or conformance. Recheck the relevant version when that phase begins.
 
 ## Reliability and architecture views
 
