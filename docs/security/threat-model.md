@@ -234,8 +234,11 @@ The table is a planning baseline, not a control inventory or compliance attestat
 ### Current repository-level response
 
 1. Preserve relevant GitHub Actions logs and repository/security evidence.
-2. Use a private vulnerability disclosure route only after its availability has
-   been verified; do not publish vulnerability details in a public issue.
+2. Use GitHub's **Report a vulnerability** workflow on the repository's
+   [Security Advisories page](https://github.com/gm-prog/NEXUS-/security/advisories).
+   Private vulnerability reporting is enabled for this repository, as confirmed
+   by the repository owner on 2026-12-16. Do not use the maintainer-only draft
+   advisory interface or publish vulnerability details in a public issue.
 3. Investigate and reproduce the issue with the current repository and local
    validation procedures.
 4. Remediate through a reviewed pull request and validate the exact commit
@@ -244,8 +247,14 @@ The table is a planning baseline, not a control inventory or compliance attestat
 5. Record the findings and corrective documentation in the repository's
    security materials.
 
-The availability of an external private disclosure route is currently
-unverified; see the repository-owner action in [SECURITY.md](../../SECURITY.md).
+The repository-owner confirmation and researcher instructions are recorded
+in [SECURITY.md](../../SECURITY.md). GitHub notifies repository administrators
+and security managers only when their repository watch/notification preferences
+include All Activity or Security alerts and repository notifications are enabled.
+Maintainers responsible for intake must verify their individual notification
+preferences; enabling private reporting alone does not guarantee email delivery.
+See GitHub's [private vulnerability reporting configuration and notification
+guidance](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/configure-vulnerability-reporting/configure-for-a-repository).
 
 ### Future operational targets (not implemented)
 

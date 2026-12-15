@@ -122,6 +122,7 @@ apps/phase1a/.venv/bin/python -m pytest apps/phase1a/tests -v
 scripts/phase1a.sh validate
 scripts/phase1a.sh smoke
 scripts/phase1a.sh logs
+# Press Ctrl+C to stop following Collector logs, then run the next command.
 scripts/phase1a.sh down
 ```
 

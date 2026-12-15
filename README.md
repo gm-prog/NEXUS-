@@ -199,6 +199,7 @@ scripts/phase1a.sh validate
 scripts/phase1a.sh up
 scripts/phase1a.sh run all --repeat 2
 scripts/phase1a.sh logs
+# Press Ctrl+C to stop following Collector logs, then run the next command.
 scripts/phase1a.sh down
 ```
 
