@@ -12,11 +12,11 @@ The ten-document framework is a coverage model, not a reason to duplicate existi
 | 2 | Technical requirements | [TRD](architecture/technical-requirements.md), accepted ADRs | Added |
 | 3 | User/system flows | [Flows](product/user-flows.md), [incident lifecycle](architecture/incident-lifecycle.md), [data flow](architecture/data-flow.md) | Added/linked |
 | 4 | UX brief | [UX brief](product/UX-design-brief.md) | Added; no UI implied |
-| 5 | Data/schema | [Contract inventory](architecture/data-contracts-and-schema-inventory.md), [domain model](architecture/domain-model.md), [schema strategy](architecture/schema-strategy.md), `benchmarks/schema/` | Added/linked; no DB implied |
+| 5 | Data/schema | [Contract inventory](architecture/data-contracts-and-schema-inventory.md), [domain model](architecture/domain-model.md), [Phase 1B relational contract](architecture/phase-1b-relational-contract.md), [schema strategy](architecture/schema-strategy.md), `benchmarks/schema/` | Added/linked; no DB implied |
 | 6 | API/integrations | [API specification](integrations/API-integration-spec.md) | Added; current demo only |
 | 7 | Security/access | [SECURITY.md](../SECURITY.md), [threat model](security/threat-model.md), [permission model](security/permission-model.md) | Existing documents remain authoritative |
 | 8 | AI coding rules | [AGENTS.md](../AGENTS.md), [Claude](../CLAUDE.md), [Copilot](../.github/copilot-instructions.md) | Added |
-| 9 | Feature backlog | [Phase 1B backlog](development/feature-backlog.md), [roadmap](development/roadmap.md) | Added |
+| 9 | Feature backlog | [Phase 1B backlog](development/feature-backlog.md), [roadmap](development/roadmap.md), [Phase 1B scenario matrix](development/phase-1b-scenario-matrix.md) | Added |
 | 10 | Test/release runbook | [Runbook](operations/development-and-release-runbook.md), [testing strategy](development/testing-strategy.md) | Added; no deployment environment exists |
 
 ## Source-of-truth and status rules

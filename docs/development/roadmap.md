@@ -75,6 +75,8 @@ PostgreSQL, Redis, Kafka, queue backends, OOM/memory limits, and mock PayCo are 
 
 **Scenario scope:** all ten cases INC-001…INC-010 by the end of Phase 1B.
 
+**P1B-001 contract deliverables (added; planning only):** the [Phase 1B Scenario and Evidence Matrix](phase-1b-scenario-matrix.md) and the [Initial Logical Relational Contract](../architecture/phase-1b-relational-contract.md). These freeze the fixture-to-demo scenario/evidence mapping and the logical application-state contract for P1B-011. They do not implement Phase 1B runtime behavior, create a database or migration, or complete Phase 1B or Phase 1.
+
 **Additional deliverables:**
 - [ ] Telemetry prototype: single-node ClickHouse with OTel Collector and the ADR-0006 telemetry measurement battery.
 - [ ] Application-state prototype: single-node PostgreSQL with SQLAlchemy/Alembic and the ADR-0006 transaction/query/JSON measurement battery.

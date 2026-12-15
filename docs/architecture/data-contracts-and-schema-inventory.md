@@ -14,6 +14,7 @@
 | Investigator view | src/nexus_benchmarks/agent_view.py | Implemented and tested | Allowlisted projection; never pass whole fixture to agent |
 | Temporal rules | src/nexus_benchmarks/temporal.py, ADR-0012 | Implemented/tested for fixtures | investigation_cutoff is the boundary |
 | Domain model | docs/architecture/domain-model.md | Conceptual, not persisted | Not SQL schema or ORM model |
+| Phase 1B logical relational contract | [phase-1b-relational-contract.md](phase-1b-relational-contract.md) | Proposed/logical only; P1B-001 design input for P1B-011 | Not DDL, ORM, or migration; no database exists |
 | Evidence model | docs/architecture/evidence-model.md | Conceptual | Source/provenance guidance |
 | Schema evolution | schema-strategy.md and ADRs | Documented | Explicit version/compatibility review |
 | Phase 1A state | apps/phase1a/src/phase1a_demo/ | In-memory synthetic state | Not a durable store |
@@ -35,6 +36,8 @@ See ADR-0008, ADR-0010, ADR-0012 and evidence-model.md.
 ## Database and migrations
 
 There is no PostgreSQL, ClickHouse, Redis, Kafka, queue database, ORM schema, Alembic migration, or durable telemetry store in the current platform. Phase 1A Collector exports to debug/stdout only.
+
+The [Phase 1B initial logical relational contract](phase-1b-relational-contract.md) (P1B-001) is proposed logical design input for the P1B-011 PostgreSQL prototype. No database, SQL DDL, ORM model, or Alembic migration exists, and no production store is selected by it.
 
 Phase 1B prototypes:
 | Concern | Prototype | Measure | Not implied |
