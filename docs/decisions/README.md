@@ -39,7 +39,8 @@ This directory contains Architecture Decision Records for NEXUS.
 | [ADR-0012](ADR-0012-temporal-cutoff-integrity.md) | Fail-Closed Temporal Cutoff Integrity | Accepted | 2026-10-10 |
 | [ADR-0013](ADR-0013-observed-incident-target.md) | Score the Observed Incident, Not a Hypothetical Latent Defect | Accepted | 2026-10-10 |
 | [ADR-0014](ADR-0014-phase-0-sign-off-corrections.md) | Phase 0 Sign-Off: Evidence, Causal-Text Leakage and Locked Dependencies | Accepted | 2026-10-10 |
-| [ADR-0015](ADR-0015-remediation-sandbox-git-provider-sequencing.md) | Remediation Sandbox vs Git-Provider Sequencing | Proposed | 2026-10-19 |\n| [ADR-0016](ADR-0016-phase-1a-demo-runtime.md) | Phase 1A Local Demo Runtime and Telemetry | Proposed | 2026-10-18 |
+| [ADR-0015](ADR-0015-remediation-sandbox-git-provider-sequencing.md) | Remediation Sandbox vs Git-Provider Sequencing | Proposed | 2026-10-19 |
+| [ADR-0016](ADR-0016-phase-1a-demo-runtime.md) | Phase 1A Local Demo Runtime and Telemetry | Proposed | 2026-10-18 |
 
 ## When to Create an ADR
 
