@@ -1,5 +1,15 @@
 # Phase 1A Status — Local Deterministic Demo
 
+## Current state — verified 2026-12-15
+
+**PR #4 is merged.** Merge commit: `a01fe314c2518b14e34beb1de98d8e2fba02e330`. The post-merge push workflow [49600396408](https://github.com/gm-prog/NEXUS-/actions/runs/49600396408) tested that exact merge SHA and completed successfully: Wheel smoke test, Validate (Python 3.11), and Validate (Python 3.12) all passed. The Python 3.12 job ran the Phase 1A Compose smoke and scoped cleanup; Compose-only steps were skipped in Python 3.11 by workflow design.
+
+The implementation runtime was separately verified at `d85a62faef33f5c1af32d1173e5869ff726e6672`: 439 root tests, 11 Phase 1A application tests, 22 focused Collector evidence tests, 8 smoke CLI tests, Ruff checks, and the documented WSL/Docker Compose smoke passed. The six-service topology became healthy, INC-001/005/006 each passed twice, expected Collector signal/resource evidence was received, and checkout-scoped cleanup was verified. The detailed evidence and its environment limits are retained below.
+
+**Current boundary:** Phase 1A is a verified local synthetic demo for INC-001, INC-005, and INC-006. It is not production telemetry ingestion, durable storage, a public API, an AI investigator, a customer UI, or production-ready infrastructure. Four application services remain distinct from the PayCo mock and Collector. Phase 1B is planned. ADR-0016 remains Proposed; this status update does not accept it.
+
+The pre-merge statements retained later in this document are historical snapshots and are superseded by this current-state addendum.
+
 **Status: Phase 1A implementation evidence is verified for implementation commit `d85a62faef33f5c1af32d1173e5869ff726e6672`; all 13 inline review threads are resolved. This is a status-only follow-up documenting that evidence and does not change runtime code.** Hosted CI run `49597338265` passed for implementation commit `d85a62faef33f5c1af32d1173e5869ff726e6672`. WSL/Docker verification used the exact three-file patch later committed as `d85a62faef33f5c1af32d1173e5869ff726e6672`, based on `122e7cd9bba4fcc8c7f0c22affef04e4f7a26b66`; the Windows and WSL binary patch SHA-256 values matched before commit. See “Latest Collector evidence fix verification” for test/runtime details and provenance. Resolved inline threads do not constitute a formal GitHub APPROVED review; final merge approval remains pending. This does not declare NEXUS production-ready or the broader platform complete. The topology remains four application services (`api-gateway`, `checkout-service`, `order-service`, `payment-service`), the separate `payco-mock`, and one local Collector. Only INC-001, INC-005, and INC-006 are implemented. Phase 1B remains planned.
 
 ## Scope and fixture constraints
@@ -108,10 +118,10 @@ The final root test run passed **26 tests, zero skipped**; the Phase 1A app suit
 - **Hosted CI at the implementation commit:** [Run 49597338265](https://github.com/gm-prog/NEXUS-/actions/runs/49597338265) tested `d85a62faef33f5c1af32d1173e5869ff726e6672` and concluded success. Python 3.11 and Python 3.12 validation jobs passed; Python 3.12 ran and passed the Phase 1A Compose integration smoke and its cleanup. Python 3.11 skipped those Compose-only steps by workflow design. The wheel smoke job passed.
 - **WSL toolchain and tests:** Python 3.11.18, uv 0.13.0, Docker 29.9.3, and Docker Compose 5.7.0. The root suite passed **439 tests**; the Phase 1A application suite passed **11 tests**. Focused Collector evidence tests (22) and smoke CLI tests (8), Ruff lint/format checks, and `git diff --check` also passed.
 - **WSL Compose runtime:** The six-service topology became healthy. INC-001, INC-005, and INC-006 each passed twice. The Collector received traces and metrics for all five expected services and logs for all four expected log-producing services; order-service emits no scenario business log by design. The two-Compose-project isolation test passed. Checkout-scoped cleanup removed the six NEXUS containers and the project network; no project-labelled containers, networks, or volumes remained. Every pre-test container name was still present afterward. This verifies container-presence preservation, not unchanged health of unrelated services.
-- **Review state:** All **13 of 13 inline review threads** on PR #4 are resolved. The PR remains open. The submitted review records are comments rather than a formal `APPROVED` review, so formal merge approval is not claimed here.
+- **Historical pre-merge review snapshot:** All **13 of 13 inline review threads** on PR #4 were resolved before merge. At that checkpoint the PR was still open and no formal `APPROVED` review was claimed. PR #4 has since been merged; see the current-state addendum above.
 
 ## Remaining gates
 
-1. **Pending:** final PR review/merge decision and merge. The implementation commit and verification evidence above are complete; inline feedback is resolved, but formal GitHub approval and the merge have not been recorded.
+1. **Phase 1A merge gate:** complete. PR #4 is merged and its exact merge-commit CI run passed. Phase 1B remains planned and requires its own scope, acceptance evidence, and explicit authorization.
 
 ADR-0016 remains Proposed. This evidence does not declare NEXUS production-ready or Phase 1A complete beyond the stated scenarios and topology. Phase 1B and all later services/scenarios remain out of scope.
