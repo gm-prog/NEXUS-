@@ -1,6 +1,6 @@
 # NEXUS Threat Model
 
-> **Status:** Documented for Phase 0. Mitigations are design-time; implementation in later phases.
+> **Status:** Security design baseline for the pre-alpha Phase 0 + Phase 1A repository. Treat each mitigation below as a requirement unless a current implementation and verification reference is explicitly identified. Phase 0 validation and Phase 1A implement specific controls; this document is not evidence that every listed mitigation is enforced.
 
 ---
 
@@ -213,10 +213,13 @@
 
 ## Security Requirements by Phase
 
+The table is a planning baseline, not a control inventory or compliance attestation. Map each requirement to implementation, tests, CI, and runtime evidence before marking it enforced.
+
 | Phase | New Threats | Required Mitigations |
 |-------|-------------|---------------------|
-| 0 | Fixture tampering, secret in fixtures | Schema validation, secret scan in CI |
-| 1 | Telemetry injection, OTel parser bugs | Payload validation, size limits, fuzzing |
+| 0 | Fixture tampering, temporal/evaluator leakage, malformed fixture input | Schema, temporal, and allowlisted agent-view validation are implemented; verify secret scanning separately before claiming it |
+| 1A | Synthetic local telemetry and demo service boundary | Loopback-only gateway, private Compose network, non-root/read-only app containers, demo bearer check, and bounded Collector proof are implemented; not full ingestion hardening or production authentication |
+| 1B | Expanded synthetic services/dependencies and storage prototypes | Scenario-bounded inputs, dependency isolation, resource limits, provenance, cleanup, storage prototype review |
 | 2 | Query injection, tenant leakage | Parameterized queries, tenant enforcement |
 | 3 | UI XSS, API abuse | CSP, rate limiting, authZ |
 | 4 | Prompt injection, tool misuse | Evidence validation, tool schemas, budgets |
@@ -228,8 +231,37 @@
 
 ## Incident Response for Security Events
 
-1. **Detection** — Alert on: validation failures spike, secret scan hits, unauthorized tool calls, tenant cross-access
-2. **Containment** — Revoke compromised credentials, isolate affected tenant/sandbox, disable agent runs
-3. **Investigation** — Use NEXUS itself (dogfood) to trace evidence
-4. **Remediation** — Patch, rotate, deploy via sandboxed workflow
-5. **Postmortem** — Record in HistoricalIncident, update threat model
+### Current repository-level response
+
+1. Preserve relevant GitHub Actions logs and repository/security evidence.
+2. Use GitHub's **Report a vulnerability** workflow on the repository's
+   [Security Advisories page](https://github.com/gm-prog/NEXUS-/security/advisories).
+   Private vulnerability reporting is enabled for this repository, as confirmed
+   by the repository owner on 2026-12-16. Do not use the maintainer-only draft
+   advisory interface or publish vulnerability details in a public issue.
+3. Investigate and reproduce the issue with the current repository and local
+   validation procedures.
+4. Remediate through a reviewed pull request and validate the exact commit
+   through CI. There is no configured production deployment or operational
+   incident-management system in the current repository.
+5. Record the findings and corrective documentation in the repository's
+   security materials.
+
+The repository-owner confirmation and researcher instructions are recorded
+in [SECURITY.md](../../SECURITY.md). GitHub notifies repository administrators
+and security managers only when their repository watch/notification preferences
+include All Activity or Security alerts and repository notifications are enabled.
+Maintainers responsible for intake must verify their individual notification
+preferences; enabling private reporting alone does not guarantee email delivery.
+See GitHub's [private vulnerability reporting configuration and notification
+guidance](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/configure-vulnerability-reporting/configure-for-a-repository).
+
+### Future operational targets (not implemented)
+
+- Production alerting for validation failures, secret-scan findings, tool misuse,
+  or tenant-isolation events.
+- Tenant-isolation and AI-agent misuse monitoring, plus operational credential
+  revocation and run containment.
+- NEXUS dogfooding for incident investigation.
+- Sandboxed remediation and controlled deployment automation.
+- A durable incident-management and postmortem record system.

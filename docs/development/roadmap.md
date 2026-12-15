@@ -1,6 +1,6 @@
 # NEXUS Development Roadmap
 
-> **Status:** Phase 0 is implemented. Phase 1A has a bounded local demo implementation; its verification state is recorded in [Phase 1A Status](phase-1a-status.md). Phase 1B and later phases remain planned. The historical [Phase 0 Status](phase-0-status.md) retains its original verification evidence.
+> **Status:** Phase 0 is implemented. Phase 1A is implemented, verified, and merged; see [Phase 1A Status](phase-1a-status.md) for exact implementation/runtime and post-merge CI provenance. Phase 1B and later phases remain planned. The historical [Phase 0 Status](phase-0-status.md) retains its original verification evidence.
 
 ---
 
@@ -14,7 +14,7 @@
 - [x] Repository structure with Python packaging
 - [x] Architecture documentation (7 docs)
 - [x] Security documentation (threat model, permission model)
-- [x] 14 ADRs recording key decisions and corrective trade-offs
+- [x] 14 ADRs recording the original Phase 0 decisions and corrective trade-offs
 - [x] JSON Schema for incident cases and evaluation results
 - [x] 22 incident scenario fixtures (5 ambiguous/insufficient_evidence)
 - [x] Validation CLI (`nexus-benchmark`)
@@ -36,7 +36,7 @@
 
 ## Phase 1 — Reproducible Demo Application and Telemetry (Phases 1A/1B) 🟡 PARTIAL
 
-**Status note:** Phase 1A code and isolated app tests are implemented in this change. Full Compose/Collector behavior has not been verified in this sandbox because Docker is unavailable; see [Phase 1A Status](phase-1a-status.md). Do not call Phase 1A complete until every listed exit criterion is evidenced. Phase 1B remains planned.
+**Status note:** Phase 1A's bounded implementation, WSL/Docker runtime evidence, and exact-merge CI verification are complete. PR #4 is merged. The demo is limited to INC-001/005/006 and its non-durable local Collector; this does not complete the full Phase 1 scope. Phase 1B remains planned.
 
 **Goal:** Build and instrument a deterministic local demo whose emitted evidence can be checked against the incident fixtures. Counts below refer to application services; mocks and infrastructure are counted separately.
 
@@ -53,25 +53,25 @@
 - INC-006: exercise the gateway configuration/rate-limit fault and its payment/checkout/order impact roles.
 
 **Deliverables:**
-- [ ] Deterministic trigger/reset interface with health checks.
-- [ ] Fault-injection harness; the dedicated chaos-tool choice (e.g. Chaos Mesh versus a custom harness) remains open pending workload-based evidence.
-- [ ] OpenTelemetry traces, metrics, and logs appropriate to each scenario.
-- [ ] Local OTel Collector exporting to stdout/file only (**non-durable proof sink**).
-- [ ] Deployment/configuration-change observations where fixture records exist.
-- [ ] Docker Compose and repeatable demo/test-harness assertions.
-- [ ] Fixture-to-demo mapping with preserved roles and limitations in [Testing Strategy](testing-strategy.md).
+- [x] Deterministic trigger/reset interface with health checks.
+- [x] Bounded deterministic fault-injection harness; the dedicated chaos-tool choice remains open pending workload-based evidence.
+- [x] OpenTelemetry traces, metrics, and logs appropriate to each scenario.
+- [x] Local OTel Collector exporting through the debug exporter to ephemeral stdout only (**non-durable proof sink**).
+- [x] Synthetic deployment/configuration-change observations where fixture records exist.
+- [x] Docker Compose and repeatable demo/test-harness assertions.
+- [x] Fixture-to-demo mapping with preserved roles and limitations in [Testing Strategy](testing-strategy.md).
 
 **Exit criteria:**
-- [ ] The four application services and mock dependency start and reset reproducibly.
-- [ ] INC-001/005/006 assertions observe their specified triggers, causal paths, and available evidence classes.
-- [ ] Demo telemetry added beyond a fixture's evidence catalog is labelled as supplemental instrumentation.
-- [ ] Collector output and assertion results can be inspected locally; no durable storage or AI is implied.
+- [x] The four application services and mock dependency start and reset reproducibly.
+- [x] INC-001/005/006 assertions observe their specified triggers, causal paths, and available evidence classes.
+- [x] Demo telemetry added beyond a fixture's evidence catalog is labelled as supplemental instrumentation.
+- [x] Collector output and assertion results can be inspected locally; no durable storage or AI is implied.
 
 ### Phase 1B — Full Phase 1 scenario topology
 
-**Application services (11; required Phase 1B demo components):** `api-gateway`, `checkout-service`, `order-service`, `payment-service`, `user-service`, `auth-service`, `product-service`, `notification-service`, `analytics-service`, `email-service`, and `inventory-service`. Preserve these as distinct application services rather than silently folding one fixture role into another. In particular, `user-service` and `auth-service` remain distinct for database/index-localization evidence; `analytics-service` remains a distinct process for CPU/recursion/thread-dump diagnostics; `notification-service` and `email-service` remain distinct workers; and `inventory-service` remains distinct for Kafka-consumer and timeout-source scenarios. Substitutions require an explicit case-level mapping and must declare any localization/evidence-scoring loss. PostgreSQL, Redis, Kafka, queue backends, OOM/memory limits, and mock PayCo are infrastructure/dependencies, **not application services**.
+**Application services (11; required Phase 1B demo components):** `api-gateway`, `checkout-service`, `order-service`, `payment-service`, `user-service`, `auth-service`, `product-service`, `notification-service`, `analytics-service`, `email-service`, and `inventory-service`. Preserve these as distinct application services rather than silently folding one fixture role into another. In particular, `user-service` and `auth-service` remain distinct for database/index-localization evidence; `analytics-service` remains a distinct process for CPU/recursion/thread-dump diagnostics; `notification-service` and `email-service` remain distinct workers; and `inventory-service` is a distinct process for INC-010's Kafka-consumer scenario. Substitutions require an explicit case-level mapping and must declare any localization/evidence-scoring loss. PostgreSQL, Redis, Kafka, queue backends, OOM/memory limits, and mock PayCo are infrastructure/dependencies, **not application services**.
 
-PostgreSQL, Redis, Kafka, queue backends, OOM/memory limits, and mock PayCo are infrastructure/dependencies, **not application services**. INC-002's inventory timeout source must be represented in the demo mapping, but the fixture gives it no separate `service_id`; do not invent one.
+PostgreSQL, Redis, Kafka, queue backends, OOM/memory limits, and mock PayCo are infrastructure/dependencies, **not application services**. For INC-002, represent the inventory timeout as an external dependency or harness actor; the fixture gives it no separate `service_id`, so do not add an `inventory-service` process or invent a fixture ID for that case.
 
 **Scenario scope:** all ten cases INC-001…INC-010 by the end of Phase 1B.
 
@@ -87,7 +87,7 @@ PostgreSQL, Redis, Kafka, queue backends, OOM/memory limits, and mock PayCo are 
 **Phase 1 overall exit criteria (after 1A and 1B):**
 - [ ] The full topology runs locally and can be reset deterministically.
 - [ ] All ten INC-001…INC-010 scenarios are triggerable and pass mapped signal assertions.
-- [ ] The Collector exports telemetry to the non-durable stdout/file proof sink.
+- [ ] The Collector exports telemetry through the debug exporter to ephemeral stdout only; this remains a non-durable proof sink.
 - [ ] Evidence can be correlated manually for all ten scenarios; no AI investigator is required.
 - [ ] A clean checkout can start the stack with the documented local command.
 - [ ] The ADR-0006 prototype pair and planned measurement battery are complete and documented; results inform, but do not pre-decide, the Phase 2 storage decision.
@@ -97,7 +97,7 @@ PostgreSQL, Redis, Kafka, queue backends, OOM/memory limits, and mock PayCo are 
 
 **Goal:** Operationalize durable telemetry/application-state storage and deterministic evidence correlation after Phase 1B prototypes have been measured.
 
-**Prerequisites:** Phase 1B demo topology and mapped assertions pass. Phase 1A's stdout/file proof sink is non-durable, not an operational store.
+**Prerequisites:** Phase 1B demo topology and mapped assertions pass. Phase 1A's ephemeral debug/stdout proof sink is non-durable, not an operational store.
 
 **Deliverables:**
 - [ ] Operational ingestion pipeline (OTLP → validation → normalization → storage).
@@ -109,7 +109,7 @@ PostgreSQL, Redis, Kafka, queue backends, OOM/memory limits, and mock PayCo are 
 - [ ] Record the final store decision through the ADR update required by accepted ADR-0006.
 
 **Storage sequence required by ADR-0006:**
-- **Phase 1A:** stdout/file proof sink only; non-durable.
+- **Phase 1A:** debug exporter to ephemeral stdout only; non-durable.
 - **Phase 1B:** measurement prototypes—single-node ClickHouse + OTel Collector for telemetry, and single-node PostgreSQL + SQLAlchemy/Alembic for application state. Exercise ADR-0006's measurement battery. These are prototypes, not final production commitments.
 - **Phase 2:** operationalize the selected ingestion/storage/query/correlation path after reviewing measurements and updating the ADR.
 

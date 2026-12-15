@@ -1,6 +1,6 @@
 # NEXUS Testing Strategy
 
-> **Status:** Documented for Phase 0. Implementation in later phases.
+> **Status:** Phase 0 testing is implemented and verified. Phase 1A application, Compose, and Collector smoke testing is implemented and verified; Phase 1B+ testing remains planned.
 
 ---
 
@@ -109,7 +109,7 @@ NEXUS testing follows a layered approach aligned with the architecture:
 
 ---
 
-## Phase 1A Testing (Implemented; Compose/Collector verification pending)
+## Phase 1A Testing (Implemented; Compose/Collector verification passed)
 
 Phase 1A has an isolated `apps/phase1a` test environment and a black-box Compose smoke runner. The app's automated unit/contract tests use in-process ASGI service adapters to verify the real HTTP request contracts, W3C `traceparent` propagation, scenario calls, status outcomes, and resets. These tests do **not** prove independent-container startup or Collector receipt.
 
@@ -122,10 +122,11 @@ apps/phase1a/.venv/bin/python -m pytest apps/phase1a/tests -v
 scripts/phase1a.sh validate
 scripts/phase1a.sh smoke
 scripts/phase1a.sh logs
+# Press Ctrl+C to stop following Collector logs, then run the next command.
 scripts/phase1a.sh down
 ```
 
-The last four commands require Docker Compose. The smoke runner drives all four gateway routes, triggers and resets INC-001/005/006, repeats scenarios when requested, and checks Collector stdout for OTLP spans, metrics, logs and service identities. CI runs the Compose smoke on the Python 3.12 validation job and always runs `scripts/phase1a.sh down`, which targets only that checkout's Compose project. Hosted Compose smoke passed at commit `85fa998` in CI run `49384726745`; that run does not test later commits, so each new exact head needs its own run. The Phase 1A status report records whether that was actually observed for the current revision.
+The last four commands require Docker Compose. The smoke runner drives gateway routes, triggers and resets INC-001/005/006, repeats scenarios, and checks Collector stdout for OTLP spans, metrics, logs, and service identities. The six-service Compose topology, all three scenarios twice, expected Collector signals, and scoped cleanup passed in WSL/Docker at implementation commit `d85a62faef33f5c1af32d1173e5869ff726e6672`. Post-merge push CI run `49600396408` then passed on the exact merge commit `a01fe314c2518b14e34beb1de98d8e2fba02e330`; Python 3.12 ran Compose smoke and cleanup, while Python 3.11 skipped those Compose-only steps by workflow design. Earlier hosted attempts and their failures remain recorded as historical chronology in the Phase 1A status report.
 
 | Case | Automated app assertions | Fixture-to-demo boundary |
 |---|---|---|
@@ -140,7 +141,7 @@ Additional Phase 1A checks added by the merge-blocker remediation:
 - **Compose project isolation (`tests/test_phase1a_compose_project.py`).** The resolver is stable for one checkout, differs per checkout, honours and validates the documented override, the shell wrapper prints the same value, and the smoke runner inherits the override. When the local shell sees the checkout through a different filesystem view (for example WSL `/mnt/...`), the cross-check skips instead of asserting a false mismatch.
 - **Smoke CLI contract (`tests/test_phase1a_smoke_cli.py`).** `--verify-telemetry` is rejected for a single scenario with exit status 2 before any network or Docker access, and the full matrix for `--scenario all` is unchanged.
 
-The Compose topology additionally checks five named processes (four applications plus mock) and the Collector, with only gateway host publication on loopback. This is a design/CI smoke contract, not a claim of successful local Docker execution. No Phase 1A harness assertion invokes future investigator tools. `required_checks` and `TOOL_REGISTRY` remain metadata, not callable tools.
+The Compose topology checks five named app/mock processes (four applications plus mock) and the Collector, with only the gateway host-published on loopback. WSL/Docker runtime verification and hosted Compose CI passed at the exact implementation and merge revisions identified above. No Phase 1A harness assertion invokes future investigator tools. `required_checks` and `TOOL_REGISTRY` remain metadata, not callable tools.
 
 ---
 
@@ -178,7 +179,7 @@ This table records proposed demo mapping, not executed faults. Preserve fixture 
 | Scenario | Fixture roles / IDs | Proposed demo components/dependencies | Planned signals/assertions | Known limitation |
 |---|---|---|---|---|
 | INC-001 | Fault site `svc-001-payment`; caller/impact `svc-002-checkout` | `checkout-service` → `payment-service`; deploy/commit event source | NPE log, failing payment trace, 0.1%→12% metric using the evidence record's five-minute window; deployment and earlier commit separately represented | `initial_symptoms` says two minutes while `ev-001-metric-error-rate` says five minutes. Preserve discrepancy; do not invent a second measurement. |
-| INC-002 | Primary/affected `svc-003-order`; inventory timeout is named in the chain but has no separate fixture `service_id` | `order-service`, bounded PostgreSQL pool, `inventory-service` timeout-source dependency | Inventory timeout trace, latency/pool metrics, connection leak, pool-exhaustion logs/503s, deployment and earlier commit | Mapping inventory as a timeout-source component is a demo adaptation; do not invent a fixture ID for it. |
+| INC-002 | Primary/affected `svc-003-order`; inventory timeout is named in the chain but has no separate fixture `service_id` | `order-service`, bounded PostgreSQL pool, and inventory timeout represented as an external dependency or harness actor | Inventory timeout trace, latency/pool metrics, connection leak, pool-exhaustion logs/503s, deployment and earlier commit | Do not define an `inventory-service` application process or fixture service ID for this case. A distinct `inventory-service` process is used where explicitly identified, including INC-010. |
 | INC-003 | Primary `svc-004-user`; affected `svc-005-auth` | Distinct `user-service` and `auth-service`, PostgreSQL, index-drop migration | Baseline/current DB measurements, slow-query logs/latency, deployment/migration and commit evidence | Keep user/auth roles distinct; database querying is a future candidate capability. |
 | INC-004 | Primary `svc-006-product`; affected infrastructure `svc-007-db-primary` (`postgresql-primary`) | `product-service`, Redis dependency, PostgreSQL primary | Cache-miss/DB-load metrics, dependency state, logs and trace | No local change/deployment trigger; Redis outage/partition/failover is the causal initiating event. |
 | INC-005 | Primary `svc-002-checkout`; external PayCo dependency | `checkout-service` → mocked PayCo directly; exclude `payment-service` from this fixture's causal path | PayCo degradation/dependency state, configured 10s client timeout, client span/log, success-rate change, config evidence | No local change/deployment trigger; external PayCo degradation is the causal initiating event. Mock latency is a simulation. |
@@ -317,10 +318,18 @@ CI checks:
 - `synthetic_fixture_note` describes what Phase 1/2 generates
 - No real telemetry, no PII, no secrets
 
-### Generated Fixtures (Phase 1+)
-- Real OpenTelemetry data from demo app
-- Real Git commits, deployments
-- Stored in test data bucket, versioned
+### Generated Demo Evidence and Future Provider Fixtures
+
+- Phase 1A synthetic demo applications emit real OTLP telemetry for their
+  executed HTTP requests; the local Collector exposes it through ephemeral
+  debug/stdout output. This telemetry is not retained as a versioned fixture.
+- Deployment/configuration-change observations generated by the demo are
+  synthetic harness data, not events collected from Git or a deployment
+  provider. The demo does not collect real Git commits or deployment-provider
+  events.
+- Provider-derived Git/deployment fixtures and persistent/versioned fixture
+  storage are deferred; no test-data bucket is implemented or established by
+  this repository.
 
 ### Production Data (Never in Tests)
 - No production telemetry in tests

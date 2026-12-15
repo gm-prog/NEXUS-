@@ -46,17 +46,38 @@ only on temporary copies and never install a differently resolved environment.
 
 ### Deliberate Lock Updates
 
+The repository contains two independently managed uv projects and lockfiles:
+the root benchmark package uses `uv.lock`, while the standalone Phase 1A app
+uses `apps/phase1a/uv.lock`. A manifest change must update its corresponding
+lockfile; update both only when both manifests change.
+
 ```bash
-# After a manifest edit (including mirrored build constraints):
+# Root project: after editing root pyproject.toml (including mirrored build constraints)
 uv lock
 
-# For an intentional, scoped upgrade instead:
-uv lock --upgrade-package PACKAGE_NAME
-# Or an explicitly reviewed full refresh: uv lock --upgrade
+# Phase 1A project: after editing apps/phase1a/pyproject.toml
+uv lock --project apps/phase1a
 
+# Validate both lockfiles without rewriting them
+uv lock --check
+uv lock --project apps/phase1a --check
+
+# For an intentional, scoped upgrade
+uv lock --upgrade-package PACKAGE_NAME
+uv lock --project apps/phase1a --upgrade-package PACKAGE_NAME
+
+# Or explicitly reviewed full refreshes
+uv lock --upgrade
+uv lock --project apps/phase1a --upgrade
+
+# Install/check the root project
 ./scripts/locked_sync.sh
-# Run every quality gate below, including wheel smoke on the updated closure.
-git diff -- pyproject.toml uv.lock
+
+# Install/check the standalone Phase 1A project
+uv sync --project apps/phase1a --locked --group dev
+
+# Review only the manifests and lockfiles that changed
+git diff -- pyproject.toml uv.lock apps/phase1a/pyproject.toml apps/phase1a/uv.lock
 ```
 
 Commit the manifest and lock changes together. CI never regenerates the lock

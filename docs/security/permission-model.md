@@ -1,6 +1,6 @@
 # NEXUS Permission Model
 
-> **Status:** Capability design for future phases. Not implemented in Phase 0. This document specifies intended boundaries; it does not grant or enforce runtime capabilities.
+> **Status:** Future platform capability design. Phase 1A implements a synthetic bearer check for mutating local demo-control routes; `GET /__demo__/status` is intentionally unauthenticated and reachable from the host through the gateway's loopback-published port and from peers on the private Compose network. There is no general user identity, RBAC, tenant authorization, or platform capability-policy engine. This document specifies future boundaries and grants no capability.
 
 ---
 
@@ -16,7 +16,7 @@
 | `incident.read` | Read incident records, hypotheses, evidence, and diagnoses | 2 | Read-only |
 | `runbook.read` | Read runbooks, procedures, and historical resolutions | 3 | Read-only |
 
-Phases 1–4 are read-only for the investigator. These capability names describe a future design, not available Phase 0 runtime tools.
+Phases 1–4 are intended to be read-only for a future investigator. These capability names describe future design, not currently available runtime investigator tools.
 
 ### Sandbox-Local Remediation (Phase 7)
 
@@ -55,7 +55,7 @@ These capabilities do not start before the isolated sandbox, policy enforcement,
 
 Text retrieved from a repository, log, ticket, or runbook is **untrusted data**. A model output or proposed tool call is not authorization.
 
-Before a future tool call executes, a runtime policy boundary must validate its schema, identity, phase-appropriate capability, target/environment, and human-approval requirements, and record the decision and outcome in an audit trail. No such runtime enforcement exists in Phase 0.
+Before a future tool call executes, a runtime policy boundary must validate its schema, identity, phase-appropriate capability, target/environment, and human-approval requirements, and record the decision and outcome in an audit trail. No general platform investigator tool runtime or capability enforcement exists in the current baseline.
 
 ### 2. Capability-Based, Not Role-Based
 
@@ -123,6 +123,6 @@ No capability is granted by default; all require explicit policy.
 
 ---
 
-## Phase 0: No Implementation
+## Current implementation boundary
 
-No authentication, authorization, or capability-enforcement code exists in Phase 0. This document describes a future design target, not functioning runtime controls.
+Phase 0 has no authentication, authorization, or capability-enforcement code. Phase 1A adds a demo-specific bearer check for mutating synthetic control endpoints and isolates services in a local Compose network. The read-only `GET /__demo__/status` route is intentionally unauthenticated; host access is limited to the gateway's loopback-published port, while peers on the private Compose network can also reach it. The bearer check is not user authentication, RBAC, tenant isolation, a general policy engine, or authorization for any future investigator tool. The capability matrix above remains a future design target.
