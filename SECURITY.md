@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-This project is in Phase 0 (pre-alpha). No security support is provided for any version. Security practices are documented for future phases.
+NEXUS is pre-alpha. Phase 0 benchmark tooling and the Phase 1A local synthetic demo are implemented; this repository is not a production service and no release receives a security-support commitment. Security documents mix implemented controls and future requirements—check phase status and exact evidence before assuming a control is enforced.
 
 ## Reporting a Vulnerability
 
@@ -11,12 +11,7 @@ for private vulnerability handling. **No verified public security email address
 is configured**, so none is advertised here. Do not file public issues
 containing vulnerability details.
 
-**Reporting availability (checked 2026-10-10):** GitHub's
-`GET /repos/gm-prog/NEXUS-/private-vulnerability-reporting` reports
-`enabled: false`. Maintainers can draft advisories; the public researcher
-reporting route is not enabled. Maintainers should enable private reporting or
-publish a verified contact through a separately authorised settings decision.
-No repository settings were changed in this correction.
+**Reporting availability snapshot (2026-10-10):** GitHub's private-vulnerability-reporting endpoint reported `enabled: false` at that time. This is historical, not a current settings assertion; verify the repository's current Security Advisories configuration before relying on the reporting path. Do not publish vulnerability details in public issues. No repository settings were changed as part of this documentation update.
 
 ## Threat Model & Permission Boundaries
 
@@ -28,6 +23,7 @@ Key principles:
 
 - All external data (logs, telemetry, code, runbooks, issues) is **untrusted**
 - Model outputs are **not authorization** — enforcement happens at tool/policy boundary
+- Phase 1A's `local-demo-only` bearer value protects synthetic demo-control routes; it is not user identity, production authentication, or general authorization
 - No production-mutating permissions in early phases
 - Sandbox escape and network abuse are explicit threats for future remediation phase
 - Benchmark answer/time leakage is a contamination risk; future evidence is rejected
@@ -38,6 +34,7 @@ Key principles:
 ## Secrets Handling
 
 - No real credentials, API keys, or tokens in this repository
+- The Phase 1A demo token is a synthetic local-only value and must never be reused outside the demo
 - `.env` files are gitignored
 - `.env.example` contains only placeholder values
 - Future phases will use proper secret management (not implemented)
