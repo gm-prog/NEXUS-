@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import time
@@ -74,6 +75,8 @@ def create_app(
     app.state.owns_client = http_client is None
     app.state.faults = {"payment_null": False, "payco_degraded": False}
     app.state.gateway = {"rate_limit": 10000, "config_generation": 0, "scenario_index": 0}
+    app.state.active_scenario = None
+    app.state.trigger_result = None
     app.state.urls = {
         "checkout-service": env.get("CHECKOUT_URL", "http://checkout-service:8000"),
         "order-service": env.get("ORDER_URL", "http://order-service:8000"),
@@ -208,6 +211,24 @@ def create_app(
 
     @app.get("/health/ready")
     async def readiness() -> dict[str, str]:
+        dependencies = {
+            "api-gateway": ["checkout-service", "order-service", "payment-service", "payco-mock"],
+            "checkout-service": ["payment-service", "payco-mock"],
+        }.get(service_name, [])
+
+        async def healthy(destination: str) -> bool:
+            try:
+                response = await app.state.client.get(
+                    f"{app.state.urls[destination].rstrip('/')}/health/live",
+                    timeout=httpx.Timeout(1.0, connect=0.5),
+                )
+                return response.status_code == 200
+            except httpx.HTTPError:
+                return False
+
+        statuses = await asyncio.gather(*(healthy(name) for name in dependencies))
+        if not all(statuses):
+            return JSONResponse({"status": "not_ready", "service": service_name}, status_code=503)
         return {"status": "ready", "service": service_name}
 
     if service_name == "payment-service":
@@ -383,6 +404,16 @@ def create_app(
                 return JSONResponse({"error": "demo_control_not_authorized"}, status_code=403)
             if case_id not in CONTROL_CASES:
                 return JSONResponse({"error": "unsupported_scenario"}, status_code=404)
+
+            if app.state.active_scenario == case_id and app.state.trigger_result is not None:
+                return JSONResponse(app.state.trigger_result | {"duplicate_request": True})
+
+            def triggered(payload: dict[str, Any]) -> JSONResponse:
+                result = payload | {"duplicate_request": False}
+                app.state.active_scenario = case_id
+                app.state.trigger_result = result
+                return JSONResponse(result)
+
             if case_id == "INC-001":
                 completed, failed = await apply_controls(["payment-service"], case_id)
                 if failed:
@@ -399,7 +430,7 @@ def create_app(
                     occurred_at="2024-01-15T09:55:00Z",
                     provenance="synthetic_fixture_observation_not_provider_data",
                 )
-                return JSONResponse(
+                return triggered(
                     {
                         "case_id": case_id,
                         "triggered": True,
@@ -417,7 +448,7 @@ def create_app(
                 completed, failed = await apply_controls(["payco-mock"], case_id)
                 if failed:
                     return control_failure(case_id, completed, failed)
-                return JSONResponse(
+                return triggered(
                     {
                         "case_id": case_id,
                         "triggered": True,
@@ -445,7 +476,7 @@ def create_app(
             )
             record_fixture_rate(app.state.telemetry, case_id, "gateway_5xx_rate", 0.0)
             record_fixture_rate(app.state.telemetry, case_id, "gateway_5xx_rate", 95.0)
-            return JSONResponse(
+            return triggered(
                 {
                     "case_id": case_id,
                     "triggered": True,
@@ -467,6 +498,8 @@ def create_app(
             if failed:
                 return control_failure("reset", completed, failed)
             app.state.gateway.update(rate_limit=10000, scenario_index=0)
+            app.state.active_scenario = None
+            app.state.trigger_result = None
             return JSONResponse({"reset": True, "rate_limit_per_minute": 10000})
 
         @app.post("/__demo__/simulate/inc-006")

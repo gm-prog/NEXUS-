@@ -21,7 +21,7 @@ This decomposes the roadmap's full eleven-application-service topology and ten-s
 | ID | Work | Dependencies | Acceptance evidence |
 |---|---|---|---|
 | P1B-001 | Freeze service/scenario/evidence matrix and initial relational contract for INC-001…010. Deliverables: [Phase 1B Scenario and Evidence Matrix](phase-1b-scenario-matrix.md) and [Initial Logical Relational Contract](../architecture/phase-1b-relational-contract.md) | PRD, roadmap, fixture review | Roles, dependencies, triggers, signal classes, assumptions, reset and negative assertions per case; define and review the initial relational contract needed by P1B-011 |
-| P1B-002 | Reusable health/trigger/reset/smoke contracts | P1B-001 | Contract tests, deterministic reset, repeatability, project isolation, bounded cleanup |
+| P1B-002 | Reusable health/trigger/reset/smoke contracts | P1B-001 | Contract tests, deterministic reset, repeatability, project isolation, bounded cleanup; implementation evidence: [P1B-002 status](phase-1b-002-status.md) |
 | P1B-003 | Add INC-002 timeout/pool-exhaustion behavior | P1B-001/002 | Inventory timeout represented as an external dependency or harness actor, order impact, correct timeout source and pool evidence; do not invent an inventory application process or fixture service ID |
 | P1B-004 | Add distinct user-service/auth-service and INC-003 index-drop scenario | P1B-001/002 | Two processes, DB/index/query evidence, correct roles |
 | P1B-005 | Add product-service and INC-004 Redis/cache-storm scenario | P1B-001/002 | Distinct process, Redis outage/failover evidence, external/system trigger preserved |

@@ -403,6 +403,76 @@ def test_trigger_rejection_and_partial_reset_are_reported_without_secrets() -> N
     run(scenario())
 
 
+def test_readiness_checks_required_dependencies_and_keeps_errors_generic() -> None:
+    async def scenario() -> None:
+        apps, router, client = await environment()
+        gateway = httpx.AsyncClient(transport=httpx.ASGITransport(app=apps["api-gateway"]))
+        try:
+            ready = await gateway.get("http://gateway/health/ready")
+            assert ready.status_code == 200
+            assert ready.json() == {"status": "ready", "service": "api-gateway"}
+
+            router.failures.add(("payco-mock", "/health/live"))
+            unavailable = await gateway.get("http://gateway/health/ready")
+            assert unavailable.status_code == 503
+            assert unavailable.json() == {"status": "not_ready", "service": "api-gateway"}
+            assert "unit-test-token" not in unavailable.text
+            assert "payco-mock" not in unavailable.text
+
+            live = await gateway.get("http://gateway/health/live")
+            assert live.status_code == 200
+        finally:
+            await gateway.aclose()
+            await client.aclose()
+            for app in apps.values():
+                app.state.telemetry.shutdown()
+
+    run(scenario())
+
+
+def test_trigger_authorization_registry_duplicate_and_repeatable_reset_contract() -> None:
+    async def scenario() -> None:
+        apps, _, client = await environment()
+        gateway = httpx.AsyncClient(transport=httpx.ASGITransport(app=apps["api-gateway"]))
+        authorized = {"authorization": "Bearer unit-test-token"}
+        try:
+            denied = await gateway.post("http://gateway/__demo__/trigger/INC-001")
+            assert denied.status_code == 403
+            unknown = await gateway.post(
+                "http://gateway/__demo__/trigger/INC-999", headers=authorized
+            )
+            assert unknown.status_code == 404
+
+            first = await gateway.post(
+                "http://gateway/__demo__/trigger/INC-006", headers=authorized
+            )
+            second = await gateway.post(
+                "http://gateway/__demo__/trigger/INC-006", headers=authorized
+            )
+            assert first.status_code == second.status_code == 200
+            assert first.json()["duplicate_request"] is False
+            assert second.json()["duplicate_request"] is True
+            assert first.json()["rate_limit_after"] == second.json()["rate_limit_after"]
+            assert apps["api-gateway"].state.gateway["config_generation"] == 1
+
+            for _ in range(2):
+                reset = await gateway.post("http://gateway/__demo__/reset", headers=authorized)
+                assert reset.status_code == 200
+                assert reset.json() == {"reset": True, "rate_limit_per_minute": 10000}
+            retriggered = await gateway.post(
+                "http://gateway/__demo__/trigger/INC-006", headers=authorized
+            )
+            assert retriggered.json()["duplicate_request"] is False
+            assert apps["api-gateway"].state.gateway["config_generation"] == 2
+        finally:
+            await gateway.aclose()
+            await client.aclose()
+            for app in apps.values():
+                app.state.telemetry.shutdown()
+
+    run(scenario())
+
+
 def test_batch_log_export_flushes_at_shutdown_and_shutdown_is_idempotent() -> None:
     exporter = InMemoryLogExporter()
     telemetry = Telemetry("checkout-service", log_exporter=exporter)

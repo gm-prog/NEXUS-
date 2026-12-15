@@ -15,6 +15,20 @@ from scripts.phase1a_smoke import parse_args
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ERROR_EXIT = 2
 REPEAT_ARGUMENT = 2
+FINAL_RESET_ATTEMPT = 2
+FAILURE_CLEANUP_RESET_COUNT = 2
+REPEAT_SUCCESS_RESET_COUNT = 4
+
+
+class LifecycleStageError(Exception):
+    """Expected failure injected into one smoke lifecycle stage."""
+
+
+class LifecycleCleanupError(Exception):
+    """Expected failure injected into smoke cleanup."""
+
+    def __str__(self) -> str:
+        return "cleanup unavailable"
 
 
 def test_verify_telemetry_is_accepted_for_the_complete_scenario_set() -> None:
@@ -79,3 +93,71 @@ def test_invalid_arguments_exit_before_gateway_or_network_access(
     with pytest.raises(SystemExit) as excinfo:
         phase1a_smoke.main(["--scenario", "INC-001", "--verify-telemetry"])
     assert excinfo.value.code == ERROR_EXIT
+
+
+@pytest.mark.parametrize("failing_stage", ["setup", "trigger", "verify"])
+def test_lifecycle_resets_after_each_failure_stage(
+    failing_stage: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    resets = 0
+
+    def reset() -> None:
+        nonlocal resets
+        resets += 1
+
+    def stage(name: str):
+        def run_stage(*_args):
+            if failing_stage == name:
+                raise LifecycleStageError
+
+        return run_stage
+
+    monkeypatch.setattr(phase1a_smoke, "reset", reset)
+    with pytest.raises(LifecycleStageError):
+        phase1a_smoke.run_lifecycle(stage("setup"), stage("trigger"), stage("verify"))
+    assert resets == FAILURE_CLEANUP_RESET_COUNT  # initial and finally-path resets
+
+
+def test_lifecycle_can_repeat_and_cleans_each_successful_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    resets = 0
+    events: list[str] = []
+
+    def reset() -> None:
+        nonlocal resets
+        resets += 1
+
+    monkeypatch.setattr(phase1a_smoke, "reset", reset)
+    for _ in range(2):
+        phase1a_smoke.run_lifecycle(
+            lambda: events.append("setup"),
+            lambda: events.append("trigger") or {"ok": True},
+            lambda result: events.append("verify") if result == {"ok": True} else None,
+        )
+    assert resets == REPEAT_SUCCESS_RESET_COUNT
+    assert events == ["setup", "trigger", "verify"] * 2
+
+
+def test_lifecycle_reports_cleanup_failure_without_masking_scenario_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    resets = 0
+
+    def reset() -> None:
+        nonlocal resets
+        resets += 1
+        if resets == FINAL_RESET_ATTEMPT:
+            raise LifecycleCleanupError
+
+    def verify_failure(_result: object) -> None:
+        raise LifecycleStageError
+
+    monkeypatch.setattr(phase1a_smoke, "reset", reset)
+    with pytest.raises(LifecycleStageError) as excinfo:
+        phase1a_smoke.run_lifecycle(
+            lambda: None,
+            lambda: None,
+            verify_failure,
+        )
+    assert excinfo.value.__notes__ == ["Lifecycle cleanup also failed: cleanup unavailable"]
