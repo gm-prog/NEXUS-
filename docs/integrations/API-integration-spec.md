@@ -46,6 +46,8 @@ Implementation/tests are authoritative for actual payloads. Known cases:
 
 Do not assume idempotency, retry safety, pagination, compatibility, or public stability where not explicitly specified and tested.
 
+The read-only `GET /__demo__/status` endpoint currently does not require the demo bearer value. It is reachable only through the locally published loopback gateway in the current Compose topology and returns demo mode/rate-limit/scenario-index state. Do not publish the gateway beyond loopback or treat this route as a supported public API.
+
 ## Authentication/network boundary
 
 The Phase 1A controls use the synthetic local bearer value configured by Compose (default local-demo-only). It is not a credential or production auth design. Only gateway publishes on 127.0.0.1 with dynamic port. Backend and mock are private. Internal controls use same demo token on Compose network. Collector OTLP receivers are private and not host-published.
