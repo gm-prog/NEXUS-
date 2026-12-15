@@ -129,15 +129,21 @@ def transcript_block(
     service: str,
     timestamp: datetime = SINCE,
     header: str | None = None,
+    *,
+    log_record_index: int | None = 0,
 ) -> str:
+    """Build one resource block; log blocks include a LogRecord unless explicitly emptied."""
     stamp = timestamp.isoformat(timespec="seconds").replace("+00:00", "Z")
     scope_type = {"traces": "Spans", "metrics": "Metrics", "logs": "Logs"}[signal]
-    return "\n".join([
+    lines = [
         f"{stamp} otel-collector-1 | {header or SIGNAL_HEADERS[signal]} #0",
         f"{stamp} otel-collector-1 | Resource attributes:",
         f"{stamp} otel-collector-1 |     -> service.name: Str({service})",
         f"{stamp} otel-collector-1 | Scope{scope_type}",
-    ])
+    ]
+    if signal == "logs" and log_record_index is not None:
+        lines.append(f"{stamp} otel-collector-1 | LogRecord #{log_record_index}")
+    return "\n".join(lines)
 
 
 def valid_transcript() -> str:
@@ -181,6 +187,113 @@ def test_captured_singular_resourcelog_transcript_attributes_log_services() -> N
 def test_plural_resourcelogs_header_remains_supported() -> None:
     output = transcript_block("logs", "api-gateway", header="ResourceLogs")
     assert parse_collector_evidence(output, since=SINCE)["logs"] == {"api-gateway"}
+
+
+def test_empty_log_resource_envelope_does_not_satisfy_log_evidence() -> None:
+    output = transcript_block("logs", "api-gateway", log_record_index=None)
+    found = parse_collector_evidence(output, since=SINCE)
+    assert found["logs"] == set()
+    assert missing_signal_services(found)["logs"] == sorted(EXPECTED_SIGNAL_SERVICES["logs"])
+
+
+def test_log_resource_block_with_log_record_satisfies_its_service() -> None:
+    output = transcript_block("logs", "api-gateway", log_record_index=1)
+    found = parse_collector_evidence(output, since=SINCE)
+    assert found["logs"] == {"api-gateway"}
+
+
+def test_log_record_does_not_satisfy_a_different_expected_service() -> None:
+    output = transcript_block("logs", "api-gateway")
+    expected = {"logs": frozenset({"checkout-service"})}
+    found = parse_collector_evidence(output, since=SINCE, expected=expected)
+    assert found["logs"] == {"api-gateway"}
+    assert missing_signal_services(found, expected) == {"logs": ["checkout-service"]}
+
+
+def test_multiple_log_resource_blocks_keep_service_attribution() -> None:
+    output = "\n".join([
+        transcript_block("logs", "api-gateway", log_record_index=None),
+        transcript_block("logs", "checkout-service"),
+        transcript_block("logs", "payment-service", log_record_index=1),
+        transcript_block("logs", "payco-mock", log_record_index=None),
+    ])
+    found = parse_collector_evidence(output, since=SINCE)
+    assert found["logs"] == {"checkout-service", "payment-service"}
+    assert missing_signal_services(found)["logs"] == ["api-gateway", "payco-mock"]
+
+
+def test_log_record_without_service_identity_is_not_attributed_to_previous_service() -> None:
+    stamp = SINCE.isoformat(timespec="seconds").replace("+00:00", "Z")
+    first_empty = transcript_block("logs", "api-gateway", log_record_index=None)
+    second_without_service = "\n".join([
+        f"{stamp} otel-collector-1 | ResourceLog #1",
+        f"{stamp} otel-collector-1 | Resource attributes:",
+        f"{stamp} otel-collector-1 | ScopeLogs #0",
+        f"{stamp} otel-collector-1 | LogRecord #0",
+    ])
+    output = "\n".join([first_empty, second_without_service])
+    found = parse_collector_evidence(output, since=SINCE)
+    assert found["logs"] == set()
+
+
+def test_polling_waits_past_empty_log_envelope_until_log_record_arrives() -> None:
+    now = [0.0]
+    polls: list[int] = []
+    responses = iter([
+        transcript_block("logs", "api-gateway", log_record_index=None),
+        transcript_block("logs", "api-gateway"),
+    ])
+    expected = {"logs": frozenset({"api-gateway"})}
+
+    def clock() -> float:
+        return now[0]
+
+    def sleep(seconds: float) -> None:
+        now[0] += seconds
+
+    def read() -> str:
+        polls.append(1)
+        return next(responses)
+
+    found = wait_for_collector_evidence(
+        read,
+        since=SINCE,
+        expected=expected,
+        polling=Polling(timeout_seconds=5, poll_interval=0.5, monotonic=clock, sleep=sleep),
+    )
+    assert found == {"logs": {"api-gateway"}}
+    expected_poll_count = 2
+    expected_elapsed = 0.5
+    assert len(polls) == expected_poll_count
+    assert now[0] == expected_elapsed
+
+
+def test_polling_times_out_when_only_empty_log_envelopes_are_present() -> None:
+    now = [0.0]
+    polls: list[int] = []
+    empty = transcript_block("logs", "api-gateway", log_record_index=None)
+
+    def clock() -> float:
+        return now[0]
+
+    def sleep(seconds: float) -> None:
+        now[0] += seconds
+
+    def read() -> str:
+        polls.append(1)
+        return empty
+
+    with pytest.raises(CollectorEvidenceTimeout, match=r"logs: api-gateway"):
+        wait_for_collector_evidence(
+            read,
+            since=SINCE,
+            expected={"logs": frozenset({"api-gateway"})},
+            polling=Polling(timeout_seconds=1, poll_interval=0.4, monotonic=clock, sleep=sleep),
+        )
+    expected_poll_count = 4
+    expected_elapsed = 1.0
+    assert len(polls) == expected_poll_count
+    assert now[0] == expected_elapsed
 
 
 def test_mixed_singular_and_plural_log_blocks_parse_together() -> None:

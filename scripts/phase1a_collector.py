@@ -26,6 +26,7 @@ TIMESTAMP = re.compile(r"(?<!\d)(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)
 SERVICE_NAME = re.compile(r"service\.name:\s*Str\(([^()]*)\)")
 RESOURCE_START = re.compile(r"\bResource attributes:\s*")
 RESOURCE_END = re.compile(r"\bScope(?:Spans|Metrics|Logs)\b|\b(?:Span|Metric|LogRecord) #\d+")
+LOG_RECORD = re.compile(r"\bLogRecord\s+#\d+\b")
 
 EXPECTED_SIGNAL_SERVICES: Mapping[str, frozenset[str]] = {
     "traces": frozenset({
@@ -67,37 +68,49 @@ def parse_collector_evidence(
     """Return service identities associated with signal resource blocks after ``since``.
 
     Docker's timestamped log prefix supplies the freshness boundary. A resource identity
-    is accepted only inside a Collector signal's `Resource attributes` section.
+    is accepted only inside a Collector signal's `Resource attributes` section. A log
+    service is recorded only after a `LogRecord #N` marker within that resource's own
+    `ResourceLogs` block.
     """
     found = {signal: set() for signal in expected}
+    cutoff = since.astimezone(UTC)
     active_signal: str | None = None
     in_resource_attributes = False
+    current_service: str | None = None
     for line in output.splitlines():
         timestamp_match = TIMESTAMP.search(line)
-        if timestamp_match is None:
+        if timestamp_match is None or _parse_utc(timestamp_match.group(1)) < cutoff:
             active_signal = None
             in_resource_attributes = False
-            continue
-        if _parse_utc(timestamp_match.group(1)) < since.astimezone(UTC):
-            active_signal = None
-            in_resource_attributes = False
+            current_service = None
             continue
         payload = line[timestamp_match.end() :]
         header = SIGNAL_HEADER.search(payload)
         if header:
             active_signal = SIGNALS[header.group(1)]
             in_resource_attributes = False
+            current_service = None
             continue
         if active_signal is None:
             continue
         if RESOURCE_START.search(payload.strip()):
             in_resource_attributes = True
+            current_service = None
+            continue
+        if LOG_RECORD.search(payload):
+            in_resource_attributes = False
+            if active_signal == "logs" and current_service is not None and active_signal in found:
+                found[active_signal].add(current_service)
             continue
         if RESOURCE_END.search(payload):
             in_resource_attributes = False
         if in_resource_attributes:
             match = SERVICE_NAME.search(payload)
-            if match and active_signal in found:
+            if match is None:
+                continue
+            if active_signal == "logs":
+                current_service = match.group(1)
+            elif active_signal in found:
                 found[active_signal].add(match.group(1))
     return found
 
