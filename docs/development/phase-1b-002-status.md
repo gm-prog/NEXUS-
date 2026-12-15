@@ -19,7 +19,7 @@ No fixture IDs, provenance labels, timestamps, fixture evidence types, or Phase 
 | Check | Result |
 |---|---|
 | Base | `0abca38b81994f0bfa7570b11d5734a5bac63f6e` (`origin/master`) |
-| Tested source snapshot | P1B-002 source and test files at the commit below; docs-only evidence update followed the runtime checks |
+| Tested source snapshot | `835e2e3fc970e99b16225722fa8d99bcd1b29364` (exact source/test tree; this verification table was updated afterward) |
 | Phase 1A app tests | 13 passed |
 | Full root pytest | 441 passed, 1 skipped, 2 failed. The skip is the existing Windows-vs-WSL checkout-path comparison. Failures are existing Windows/bash path and CRLF incompatibilities in `test_build_system_only_drift_cannot_bypass_locked_setup` and `test_shell_wrapper_prints_a_stable_valid_project_name` |
 | Ruff | Repository-wide format check and lint passed |
