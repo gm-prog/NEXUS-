@@ -46,7 +46,7 @@ Implementation/tests are authoritative for actual payloads. Known cases:
 
 Do not assume idempotency, retry safety, pagination, compatibility, or public stability where not explicitly specified and tested.
 
-The read-only `GET /__demo__/status` endpoint currently does not require the demo bearer value. It is reachable only through the locally published loopback gateway in the current Compose topology and returns demo mode/rate-limit/scenario-index state. Do not publish the gateway beyond loopback or treat this route as a supported public API.
+The read-only `GET /__demo__/status` endpoint currently does not require the demo bearer value. Host access is limited to the gateway's loopback-published port; peers on the private Compose network can also reach the gateway over the project network. The route returns demo mode/rate-limit/scenario-index state. Do not publish the gateway beyond loopback or treat this route as a supported public API.
 
 ## Authentication/network boundary
 
