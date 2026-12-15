@@ -161,3 +161,71 @@ def test_lifecycle_reports_cleanup_failure_without_masking_scenario_failure(
             verify_failure,
         )
     assert excinfo.value.__notes__ == ["Lifecycle cleanup also failed: cleanup unavailable"]
+
+
+def test_initial_reset_failure_retries_cleanup_and_preserves_original_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reset_calls = 0
+    partial_state = {"payment-service": True, "payco-mock": True}
+    initial_failure = LifecycleStageError()
+
+    def reset() -> None:
+        nonlocal reset_calls
+        reset_calls += 1
+        if reset_calls == 1:
+            partial_state["payment-service"] = False
+            raise initial_failure
+        partial_state.update({"payment-service": False, "payco-mock": False})
+
+    monkeypatch.setattr(phase1a_smoke, "reset", reset)
+    with pytest.raises(LifecycleStageError) as excinfo:
+        phase1a_smoke.run_lifecycle(lambda: None, lambda: None, lambda _result: None)
+    assert excinfo.value is initial_failure
+    assert reset_calls == FAILURE_CLEANUP_RESET_COUNT
+    assert partial_state == {"payment-service": False, "payco-mock": False}
+
+
+def test_initial_and_retry_reset_failures_keep_primary_and_cleanup_note(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reset_calls = 0
+    initial_failure = LifecycleStageError()
+
+    def reset() -> None:
+        nonlocal reset_calls
+        reset_calls += 1
+        if reset_calls == 1:
+            raise initial_failure
+        raise LifecycleCleanupError
+
+    monkeypatch.setattr(phase1a_smoke, "reset", reset)
+    with pytest.raises(LifecycleStageError) as excinfo:
+        phase1a_smoke.run_lifecycle(lambda: None, lambda: None, lambda _result: None)
+    assert excinfo.value is initial_failure
+    assert excinfo.value.__notes__ == ["Lifecycle cleanup also failed: cleanup unavailable"]
+    assert reset_calls == FAILURE_CLEANUP_RESET_COUNT
+
+
+def test_final_cleanup_failure_surfaces_after_successful_scenario(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reset_calls = 0
+    events: list[str] = []
+
+    def reset() -> None:
+        nonlocal reset_calls
+        reset_calls += 1
+        if reset_calls == FINAL_RESET_ATTEMPT:
+            raise LifecycleCleanupError
+        events.append("reset")
+
+    monkeypatch.setattr(phase1a_smoke, "reset", reset)
+    with pytest.raises(LifecycleCleanupError, match="cleanup unavailable"):
+        phase1a_smoke.run_lifecycle(
+            lambda: events.append("setup"),
+            lambda: events.append("trigger") or {"ok": True},
+            lambda _result: events.append("verify"),
+        )
+    assert reset_calls == FINAL_RESET_ATTEMPT
+    assert events == ["reset", "setup", "trigger", "verify"]

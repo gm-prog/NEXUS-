@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 from collections import Counter
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Self
 
 import httpx
 from fastapi import FastAPI
@@ -31,6 +31,7 @@ class ServiceRouter(httpx.AsyncBaseTransport):
         self.calls: list[tuple[str, str, str, dict[str, str]]] = []
         self.overrides: dict[tuple[str, str], int] = {}
         self.failures: set[tuple[str, str]] = set()
+        self.gates: dict[tuple[str, str], tuple[asyncio.Event, asyncio.Event]] = {}
         # One-shot callbacks run immediately before a downstream response is produced,
         # so a test can change gateway state while the request awaits its response.
         self.before_response: list[Callable[[], None]] = []
@@ -41,6 +42,10 @@ class ServiceRouter(httpx.AsyncBaseTransport):
         host = request.url.host
         self.calls.append((host, request.method, request.url.path, dict(request.headers)))
         key = (host, request.url.path)
+        if gate := self.gates.pop(key, None):
+            started, release = gate
+            started.set()
+            await release.wait()
         if key in self.failures:
             raise httpx.ConnectError("private test transport failure", request=request)
         if key in self.overrides:
@@ -49,6 +54,25 @@ class ServiceRouter(httpx.AsyncBaseTransport):
             )
         app = self.apps[host]
         return await httpx.ASGITransport(app=app).handle_async_request(request)
+
+
+class ObservableAsyncLock:
+    """Expose the second lifecycle waiter without relying on scheduler timing."""
+
+    def __init__(self) -> None:
+        self._lock = asyncio.Lock()
+        self.entries = 0
+        self.second_waiting = asyncio.Event()
+
+    async def __aenter__(self) -> Self:
+        self.entries += 1
+        if self.entries == 2:
+            self.second_waiting.set()
+        await self._lock.acquire()
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        self._lock.release()
 
 
 async def environment(
@@ -463,6 +487,180 @@ def test_trigger_authorization_registry_duplicate_and_repeatable_reset_contract(
                 "http://gateway/__demo__/trigger/INC-006", headers=authorized
             )
             assert retriggered.json()["duplicate_request"] is False
+            assert apps["api-gateway"].state.gateway["config_generation"] == 2
+        finally:
+            await gateway.aclose()
+            await client.aclose()
+            for app in apps.values():
+                app.state.telemetry.shutdown()
+
+    run(scenario())
+
+
+def test_concurrent_duplicate_trigger_runs_controls_and_evidence_once() -> None:
+    async def scenario() -> None:
+        exporter = InMemoryLogExporter()
+        apps, router, client = await environment(log_exporters={"api-gateway": exporter})
+        gateway = httpx.AsyncClient(transport=httpx.ASGITransport(app=apps["api-gateway"]))
+        lock = ObservableAsyncLock()
+        apps["api-gateway"].state.lifecycle_lock = lock
+        control_started = asyncio.Event()
+        release_control = asyncio.Event()
+        router.gates[("payment-service", "/__internal__/scenario")] = (
+            control_started,
+            release_control,
+        )
+        headers = {"authorization": "Bearer unit-test-token"}
+        tasks: list[asyncio.Task[httpx.Response]] = []
+        try:
+            tasks.append(
+                asyncio.create_task(
+                    gateway.post("http://gateway/__demo__/trigger/INC-001", headers=headers)
+                )
+            )
+            await asyncio.wait_for(control_started.wait(), timeout=2)
+            tasks.append(
+                asyncio.create_task(
+                    gateway.post("http://gateway/__demo__/trigger/INC-001", headers=headers)
+                )
+            )
+            await asyncio.wait_for(lock.second_waiting.wait(), timeout=2)
+            release_control.set()
+            first, second = await asyncio.gather(*tasks)
+
+            assert first.status_code == second.status_code == 200
+            first_body, second_body = first.json(), second.json()
+            assert first_body["duplicate_request"] is False
+            assert second_body["duplicate_request"] is True
+            assert first_body | {"duplicate_request": True} == second_body
+            assert apps["api-gateway"].state.active_scenario == "INC-001"
+            assert apps["api-gateway"].state.gateway["config_generation"] == 0
+            controls = [
+                call
+                for call in router.calls
+                if call[0] == "payment-service" and call[2] == "/__internal__/scenario"
+            ]
+            assert len(controls) == 1
+
+            await apps["api-gateway"].state.telemetry.flush_logs()
+            observations = [
+                record.log_record
+                for record in exporter.get_finished_logs()
+                if record.log_record.body == "scenario.synthetic_change_observation"
+            ]
+            assert len(observations) == 1
+            assert observations[0].attributes["change_id"] == "chg-001-deploy-payment-v231"
+            assert (
+                observations[0].attributes["provenance"]
+                == "synthetic_fixture_observation_not_provider_data"
+            )
+        finally:
+            release_control.set()
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
+            await gateway.aclose()
+            await client.aclose()
+            for app in apps.values():
+                app.state.telemetry.shutdown()
+
+    run(scenario())
+
+
+def test_concurrent_reset_waits_for_trigger_and_clears_completed_lifecycle() -> None:
+    async def scenario() -> None:
+        apps, router, client = await environment()
+        gateway = httpx.AsyncClient(transport=httpx.ASGITransport(app=apps["api-gateway"]))
+        lock = ObservableAsyncLock()
+        apps["api-gateway"].state.lifecycle_lock = lock
+        control_started = asyncio.Event()
+        release_control = asyncio.Event()
+        router.gates[("payco-mock", "/__internal__/scenario")] = (
+            control_started,
+            release_control,
+        )
+        headers = {"authorization": "Bearer unit-test-token"}
+        tasks: list[asyncio.Task[httpx.Response]] = []
+        try:
+            tasks.append(
+                asyncio.create_task(
+                    gateway.post("http://gateway/__demo__/trigger/INC-005", headers=headers)
+                )
+            )
+            await asyncio.wait_for(control_started.wait(), timeout=2)
+            tasks.append(
+                asyncio.create_task(gateway.post("http://gateway/__demo__/reset", headers=headers))
+            )
+            await asyncio.wait_for(lock.second_waiting.wait(), timeout=2)
+            release_control.set()
+            trigger_result, reset_result = await asyncio.gather(*tasks)
+
+            assert trigger_result.status_code == reset_result.status_code == 200
+            assert trigger_result.json()["duplicate_request"] is False
+            assert reset_result.json() == {"reset": True, "rate_limit_per_minute": 10000}
+            assert apps["api-gateway"].state.active_scenario is None
+            assert apps["api-gateway"].state.trigger_result is None
+            assert apps["api-gateway"].state.gateway["rate_limit"] == 10000
+            assert apps["payco-mock"].state.faults["payco_degraded"] is False
+            control_hosts = [
+                host for host, _, path, _ in router.calls if path == "/__internal__/scenario"
+            ]
+            assert control_hosts == ["payco-mock", "payment-service", "payco-mock"]
+
+            retriggered = await gateway.post(
+                "http://gateway/__demo__/trigger/INC-005", headers=headers
+            )
+            assert retriggered.status_code == 200
+            assert retriggered.json()["duplicate_request"] is False
+        finally:
+            release_control.set()
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
+            await gateway.aclose()
+            await client.aclose()
+            for app in apps.values():
+                app.state.telemetry.shutdown()
+
+    run(scenario())
+
+
+def test_partial_reset_keeps_lifecycle_state_and_successful_reset_allows_retrigger() -> None:
+    async def scenario() -> None:
+        apps, router, client = await environment()
+        gateway = httpx.AsyncClient(transport=httpx.ASGITransport(app=apps["api-gateway"]))
+        headers = {"authorization": "Bearer unit-test-token"}
+        try:
+            first = await gateway.post("http://gateway/__demo__/trigger/INC-006", headers=headers)
+            assert first.status_code == 200
+            router.overrides[("payco-mock", "/__internal__/scenario")] = 403
+
+            failed_reset = await gateway.post("http://gateway/__demo__/reset", headers=headers)
+            assert failed_reset.status_code == 502
+            assert failed_reset.json() == {
+                "error": "downstream_control_failed",
+                "case_id": "reset",
+                "completed_services": ["payment-service"],
+                "failed_services": ["payco-mock"],
+                "partial": True,
+            }
+            assert apps["api-gateway"].state.active_scenario == "INC-006"
+            assert apps["api-gateway"].state.trigger_result == first.json()
+            assert apps["api-gateway"].state.gateway["rate_limit"] == 100
+
+            duplicate = await gateway.post(
+                "http://gateway/__demo__/trigger/INC-006", headers=headers
+            )
+            assert duplicate.status_code == 200
+            assert duplicate.json()["duplicate_request"] is True
+            assert apps["api-gateway"].state.gateway["config_generation"] == 1
+
+            router.overrides.clear()
+            reset = await gateway.post("http://gateway/__demo__/reset", headers=headers)
+            assert reset.status_code == 200
+            retrigger = await gateway.post(
+                "http://gateway/__demo__/trigger/INC-006", headers=headers
+            )
+            assert retrigger.status_code == 200
+            assert retrigger.json()["duplicate_request"] is False
             assert apps["api-gateway"].state.gateway["config_generation"] == 2
         finally:
             await gateway.aclose()

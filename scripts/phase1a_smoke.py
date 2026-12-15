@@ -90,8 +90,8 @@ def run_lifecycle(
     verify: Callable[[Any], None],
 ) -> None:
     """Run shared reset/setup/trigger/assertion/cleanup around scenario callbacks."""
-    reset()
     try:
+        reset()
         setup()
         result = trigger()
         verify(result)

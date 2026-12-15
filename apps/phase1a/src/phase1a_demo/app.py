@@ -77,6 +77,8 @@ def create_app(
     app.state.gateway = {"rate_limit": 10000, "config_generation": 0, "scenario_index": 0}
     app.state.active_scenario = None
     app.state.trigger_result = None
+    # This lock coordinates lifecycle operations within this service process only.
+    app.state.lifecycle_lock = asyncio.Lock()
     app.state.urls = {
         "checkout-service": env.get("CHECKOUT_URL", "http://checkout-service:8000"),
         "order-service": env.get("ORDER_URL", "http://order-service:8000"),
@@ -396,15 +398,7 @@ def create_app(
                 }
             )
 
-        @app.post("/__demo__/trigger/{case_id}")
-        async def trigger(
-            case_id: str, authorization: str | None = Header(default=None)
-        ) -> JSONResponse:
-            if not authorized(authorization):
-                return JSONResponse({"error": "demo_control_not_authorized"}, status_code=403)
-            if case_id not in CONTROL_CASES:
-                return JSONResponse({"error": "unsupported_scenario"}, status_code=404)
-
+        async def execute_trigger(case_id: str) -> JSONResponse:
             if app.state.active_scenario == case_id and app.state.trigger_result is not None:
                 return JSONResponse(app.state.trigger_result | {"duplicate_request": True})
 
@@ -490,10 +484,18 @@ def create_app(
                 }
             )
 
-        @app.post("/__demo__/reset")
-        async def reset(authorization: str | None = Header(default=None)) -> JSONResponse:
+        @app.post("/__demo__/trigger/{case_id}")
+        async def trigger(
+            case_id: str, authorization: str | None = Header(default=None)
+        ) -> JSONResponse:
             if not authorized(authorization):
                 return JSONResponse({"error": "demo_control_not_authorized"}, status_code=403)
+            if case_id not in CONTROL_CASES:
+                return JSONResponse({"error": "unsupported_scenario"}, status_code=404)
+            async with app.state.lifecycle_lock:
+                return await execute_trigger(case_id)
+
+        async def execute_reset() -> JSONResponse:
             completed, failed = await apply_controls(["payment-service", "payco-mock"], None)
             if failed:
                 return control_failure("reset", completed, failed)
@@ -501,6 +503,13 @@ def create_app(
             app.state.active_scenario = None
             app.state.trigger_result = None
             return JSONResponse({"reset": True, "rate_limit_per_minute": 10000})
+
+        @app.post("/__demo__/reset")
+        async def reset(authorization: str | None = Header(default=None)) -> JSONResponse:
+            if not authorized(authorization):
+                return JSONResponse({"error": "demo_control_not_authorized"}, status_code=403)
+            async with app.state.lifecycle_lock:
+                return await execute_reset()
 
         @app.post("/__demo__/simulate/inc-006")
         async def simulate_inc006(authorization: str | None = Header(default=None)) -> JSONResponse:
