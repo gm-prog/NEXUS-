@@ -1,0 +1,238 @@
+diff --git a/docs/architecture/system-architecture.md b/docs/architecture/system-architecture.md
+index 22e6312..4ca894a 100644
+--- a/docs/architecture/system-architecture.md
++++ b/docs/architecture/system-architecture.md
+@@ -203,8 +203,8 @@ Human-Reviewed Remediation Proposal → Sandbox Validation → PR
+ 
+ ## Open Questions
+ 
+-1. Telemetry storage technology (ClickHouse vs TimescaleDB vs object store) — Phase 1 measurement required
+-2. Application state DB (PostgreSQL vs SQLite for embedded) — Phase 1 prototype
++1. Telemetry storage technology (ClickHouse vs TimescaleDB vs object store) — Phase 1B measurement required
++2. Application state DB (PostgreSQL vs SQLite for embedded) — Phase 1B prototype
+ 3. Model provider abstraction — Phase 4
+ 4. Sandbox isolation mechanism (gVisor, Firecracker, container) — Phase 7
+-5. Multi-tenancy model — post-Phase 3
+\ No newline at end of file
++5. Multi-tenancy model — post-Phase 3
+diff --git a/docs/architecture/technical-requirements.md b/docs/architecture/technical-requirements.md
+index 91306db..a8577b1 100644
+--- a/docs/architecture/technical-requirements.md
++++ b/docs/architecture/technical-requirements.md
+@@ -12,7 +12,7 @@ This document prevents agents and contributors from inventing stack decisions. A
+ 2. Prefer modular monolith until measurements justify independent services (ADR-0003).
+ 3. Perform deterministic validation, retrieval, correlation, and arithmetic outside model reasoning.
+ 4. Require source-linked, time-bounded, provenance-aware evidence.
+-5. Investigation is read-only; sandbox remediation and remote provider writes are separately gated (ADR-0004, ADR-0015).
++5. Investigation is read-only under accepted ADR-0004. The roadmap intends separate Phase 7 sandbox remediation and Phase 8 remote provider writes; ADR-0015 proposing this sequencing remains Proposed and is not an accepted architecture decision.
+ 6. Add infrastructure only for an explicit scenario, measurement, or operational requirement.
+ 7. Preserve fixture IDs, causal roles, temporal facts, and evaluator-only boundaries.
+ 
+@@ -23,7 +23,7 @@ This document prevents agents and contributors from inventing stack decisions. A
+ | Language | Python >=3.11; CI on 3.11 and 3.12 | root pyproject.toml, CI |
+ | Dependency tool | uv exactly 0.13.0; separate root and Phase 1A locks | pyproject.toml, uv.lock, apps/phase1a/uv.lock |
+ | Root package | nexus-benchmarks: JSON Schema fixture validator and CLI | src/nexus_benchmarks |
+-| Root dependencies | jsonschema, referencing, PyYAML, Click, locked closure | root pyproject.toml and uv.lock |
++| Root direct runtime dependencies | jsonschema, referencing, PyYAML, Click, rfc3339-validator, rpds-py; locked closure is maintained separately | root pyproject.toml and uv.lock |
+ | Quality | Ruff format/lint, pytest, benchmark validation, wheel smoke | .github/workflows/ci.yml |
+ | Phase 1A app | Separate FastAPI/Uvicorn, HTTPX and OpenTelemetry project | apps/phase1a/pyproject.toml |
+ | Demo runtime | Compose: gateway, checkout, order, payment, PayCo mock, Collector | apps/phase1a/compose.yaml |
+diff --git a/docs/development/feature-backlog.md b/docs/development/feature-backlog.md
+index dd0e0eb..3c8913f 100644
+--- a/docs/development/feature-backlog.md
++++ b/docs/development/feature-backlog.md
+@@ -20,9 +20,9 @@ This decomposes the roadmap's full eleven-application-service topology and ten-s
+ 
+ | ID | Work | Dependencies | Acceptance evidence |
+ |---|---|---|---|
+-| P1B-001 | Freeze service/scenario/evidence matrix for INC-001…010 | PRD, roadmap, fixture review | Roles, dependencies, triggers, signal classes, assumptions, reset and negative assertions per case |
++| P1B-001 | Freeze service/scenario/evidence matrix and initial relational contract for INC-001…010 | PRD, roadmap, fixture review | Roles, dependencies, triggers, signal classes, assumptions, reset and negative assertions per case; define and review the initial relational contract needed by P1B-011 |
+ | P1B-002 | Reusable health/trigger/reset/smoke contracts | P1B-001 | Contract tests, deterministic reset, repeatability, project isolation, bounded cleanup |
+-| P1B-003 | Add inventory-service and INC-002 timeout/pool-exhaustion behavior | P1B-001/002 | Distinct inventory process, order impact, correct timeout source, pool evidence; do not invent a fixture service ID |
++| P1B-003 | Add INC-002 timeout/pool-exhaustion behavior | P1B-001/002 | Inventory timeout represented as an external dependency or harness actor, order impact, correct timeout source and pool evidence; do not invent an inventory application process or fixture service ID |
+ | P1B-004 | Add distinct user-service/auth-service and INC-003 index-drop scenario | P1B-001/002 | Two processes, DB/index/query evidence, correct roles |
+ | P1B-005 | Add product-service and INC-004 Redis/cache-storm scenario | P1B-001/002 | Distinct process, Redis outage/failover evidence, external/system trigger preserved |
+ | P1B-006 | Add notification-service and INC-007 memory/OOM behavior | P1B-001/002 | Distinct worker, bounded pressure, OOM/restart evidence, safe cleanup |
+@@ -30,7 +30,7 @@ This decomposes the roadmap's full eleven-application-service topology and ten-s
+ | P1B-008 | Add email-service and INC-009 queue backlog | P1B-001/002 | Separate worker from notification-service, queue depth/backlog/stuck-job evidence |
+ | P1B-009 | Complete inventory-service/Kafka consumer and INC-010 poison message | P1B-003/002 | Consumer crash/lag/message evidence; do not invent producer role; deterministic cleanup |
+ | P1B-010 | ClickHouse telemetry measurement prototype | P1B-001 and representative generation | ADR-0006 telemetry battery, raw results, commands and load profile |
+-| P1B-011 | PostgreSQL application-state measurement prototype | P1B-001 and initial relational contract | ADR-0006 transaction/query/JSON battery and SQLAlchemy/Alembic migration evidence |
++| P1B-011 | PostgreSQL application-state measurement prototype | P1B-001 (including its defined and reviewed initial relational contract) | ADR-0006 transaction/query/JSON battery and SQLAlchemy/Alembic migration evidence |
+ | P1B-012 | Cross-scenario integration and clean-checkout smoke | P1B-003…011 | All ten cases pass mapped assertions, no cross-project leakage, scoped resource cleanup |
+ | P1B-013 | Publish Phase 1B evidence and ADR-0006 recommendation | P1B-010…012 | Exact SHA, tests, runtime results, measurements, limitations and reversible decision rationale |
+ 
+diff --git a/docs/development/roadmap.md b/docs/development/roadmap.md
+index 6c38ced..e66e74c 100644
+--- a/docs/development/roadmap.md
++++ b/docs/development/roadmap.md
+@@ -56,7 +56,7 @@
+ - [x] Deterministic trigger/reset interface with health checks.
+ - [x] Bounded deterministic fault-injection harness; the dedicated chaos-tool choice remains open pending workload-based evidence.
+ - [x] OpenTelemetry traces, metrics, and logs appropriate to each scenario.
+-- [x] Local OTel Collector exporting to stdout/file only (**non-durable proof sink**).
++- [x] Local OTel Collector exporting through the debug exporter to ephemeral stdout only (**non-durable proof sink**).
+ - [x] Synthetic deployment/configuration-change observations where fixture records exist.
+ - [x] Docker Compose and repeatable demo/test-harness assertions.
+ - [x] Fixture-to-demo mapping with preserved roles and limitations in [Testing Strategy](testing-strategy.md).
+@@ -69,9 +69,9 @@
+ 
+ ### Phase 1B — Full Phase 1 scenario topology
+ 
+-**Application services (11; required Phase 1B demo components):** `api-gateway`, `checkout-service`, `order-service`, `payment-service`, `user-service`, `auth-service`, `product-service`, `notification-service`, `analytics-service`, `email-service`, and `inventory-service`. Preserve these as distinct application services rather than silently folding one fixture role into another. In particular, `user-service` and `auth-service` remain distinct for database/index-localization evidence; `analytics-service` remains a distinct process for CPU/recursion/thread-dump diagnostics; `notification-service` and `email-service` remain distinct workers; and `inventory-service` remains distinct for Kafka-consumer and timeout-source scenarios. Substitutions require an explicit case-level mapping and must declare any localization/evidence-scoring loss. PostgreSQL, Redis, Kafka, queue backends, OOM/memory limits, and mock PayCo are infrastructure/dependencies, **not application services**.
++**Application services (11; required Phase 1B demo components):** `api-gateway`, `checkout-service`, `order-service`, `payment-service`, `user-service`, `auth-service`, `product-service`, `notification-service`, `analytics-service`, `email-service`, and `inventory-service`. Preserve these as distinct application services rather than silently folding one fixture role into another. In particular, `user-service` and `auth-service` remain distinct for database/index-localization evidence; `analytics-service` remains a distinct process for CPU/recursion/thread-dump diagnostics; `notification-service` and `email-service` remain distinct workers; and `inventory-service` is a distinct process for INC-010's Kafka-consumer scenario. Substitutions require an explicit case-level mapping and must declare any localization/evidence-scoring loss. PostgreSQL, Redis, Kafka, queue backends, OOM/memory limits, and mock PayCo are infrastructure/dependencies, **not application services**.
+ 
+-PostgreSQL, Redis, Kafka, queue backends, OOM/memory limits, and mock PayCo are infrastructure/dependencies, **not application services**. INC-002's inventory timeout source must be represented in the demo mapping, but the fixture gives it no separate `service_id`; do not invent one.
++PostgreSQL, Redis, Kafka, queue backends, OOM/memory limits, and mock PayCo are infrastructure/dependencies, **not application services**. For INC-002, represent the inventory timeout as an external dependency or harness actor; the fixture gives it no separate `service_id`, so do not add an `inventory-service` process or invent a fixture ID for that case.
+ 
+ **Scenario scope:** all ten cases INC-001…INC-010 by the end of Phase 1B.
+ 
+@@ -87,7 +87,7 @@ PostgreSQL, Redis, Kafka, queue backends, OOM/memory limits, and mock PayCo are
+ **Phase 1 overall exit criteria (after 1A and 1B):**
+ - [ ] The full topology runs locally and can be reset deterministically.
+ - [ ] All ten INC-001…INC-010 scenarios are triggerable and pass mapped signal assertions.
+-- [ ] The Collector exports telemetry to the non-durable stdout/file proof sink.
++- [ ] The Collector exports telemetry through the debug exporter to ephemeral stdout only; this remains a non-durable proof sink.
+ - [ ] Evidence can be correlated manually for all ten scenarios; no AI investigator is required.
+ - [ ] A clean checkout can start the stack with the documented local command.
+ - [ ] The ADR-0006 prototype pair and planned measurement battery are complete and documented; results inform, but do not pre-decide, the Phase 2 storage decision.
+@@ -97,7 +97,7 @@ PostgreSQL, Redis, Kafka, queue backends, OOM/memory limits, and mock PayCo are
+ 
+ **Goal:** Operationalize durable telemetry/application-state storage and deterministic evidence correlation after Phase 1B prototypes have been measured.
+ 
+-**Prerequisites:** Phase 1B demo topology and mapped assertions pass. Phase 1A's stdout/file proof sink is non-durable, not an operational store.
++**Prerequisites:** Phase 1B demo topology and mapped assertions pass. Phase 1A's ephemeral debug/stdout proof sink is non-durable, not an operational store.
+ 
+ **Deliverables:**
+ - [ ] Operational ingestion pipeline (OTLP → validation → normalization → storage).
+@@ -109,7 +109,7 @@ PostgreSQL, Redis, Kafka, queue backends, OOM/memory limits, and mock PayCo are
+ - [ ] Record the final store decision through the ADR update required by accepted ADR-0006.
+ 
+ **Storage sequence required by ADR-0006:**
+-- **Phase 1A:** stdout/file proof sink only; non-durable.
++- **Phase 1A:** debug exporter to ephemeral stdout only; non-durable.
+ - **Phase 1B:** measurement prototypes—single-node ClickHouse + OTel Collector for telemetry, and single-node PostgreSQL + SQLAlchemy/Alembic for application state. Exercise ADR-0006's measurement battery. These are prototypes, not final production commitments.
+ - **Phase 2:** operationalize the selected ingestion/storage/query/correlation path after reviewing measurements and updating the ADR.
+ 
+@@ -314,4 +314,4 @@ The earlier roadmap's `search_runbooks` and `get_historical_incidents` entries a
+ 
+ Each phase requires explicit go/no-go decision based on exit criteria. No phase starts without previous phase exit criteria met and documented.
+ 
+-**No schedule commitments.** Phases are sequential; timeline depends on evidence from previous phase.
+\ No newline at end of file
++**No schedule commitments.** Phases are sequential; timeline depends on evidence from previous phase.
+diff --git a/docs/development/testing-strategy.md b/docs/development/testing-strategy.md
+index 83c08e1..2fc8a0d 100644
+--- a/docs/development/testing-strategy.md
++++ b/docs/development/testing-strategy.md
+@@ -178,7 +178,7 @@ This table records proposed demo mapping, not executed faults. Preserve fixture
+ | Scenario | Fixture roles / IDs | Proposed demo components/dependencies | Planned signals/assertions | Known limitation |
+ |---|---|---|---|---|
+ | INC-001 | Fault site `svc-001-payment`; caller/impact `svc-002-checkout` | `checkout-service` → `payment-service`; deploy/commit event source | NPE log, failing payment trace, 0.1%→12% metric using the evidence record's five-minute window; deployment and earlier commit separately represented | `initial_symptoms` says two minutes while `ev-001-metric-error-rate` says five minutes. Preserve discrepancy; do not invent a second measurement. |
+-| INC-002 | Primary/affected `svc-003-order`; inventory timeout is named in the chain but has no separate fixture `service_id` | `order-service`, bounded PostgreSQL pool, `inventory-service` timeout-source dependency | Inventory timeout trace, latency/pool metrics, connection leak, pool-exhaustion logs/503s, deployment and earlier commit | Mapping inventory as a timeout-source component is a demo adaptation; do not invent a fixture ID for it. |
++| INC-002 | Primary/affected `svc-003-order`; inventory timeout is named in the chain but has no separate fixture `service_id` | `order-service`, bounded PostgreSQL pool, and inventory timeout represented as an external dependency or harness actor | Inventory timeout trace, latency/pool metrics, connection leak, pool-exhaustion logs/503s, deployment and earlier commit | Do not define an `inventory-service` application process or fixture service ID for this case. A distinct `inventory-service` process is used where explicitly identified, including INC-010. |
+ | INC-003 | Primary `svc-004-user`; affected `svc-005-auth` | Distinct `user-service` and `auth-service`, PostgreSQL, index-drop migration | Baseline/current DB measurements, slow-query logs/latency, deployment/migration and commit evidence | Keep user/auth roles distinct; database querying is a future candidate capability. |
+ | INC-004 | Primary `svc-006-product`; affected infrastructure `svc-007-db-primary` (`postgresql-primary`) | `product-service`, Redis dependency, PostgreSQL primary | Cache-miss/DB-load metrics, dependency state, logs and trace | No local change/deployment trigger; Redis outage/partition/failover is the causal initiating event. |
+ | INC-005 | Primary `svc-002-checkout`; external PayCo dependency | `checkout-service` → mocked PayCo directly; exclude `payment-service` from this fixture's causal path | PayCo degradation/dependency state, configured 10s client timeout, client span/log, success-rate change, config evidence | No local change/deployment trigger; external PayCo degradation is the causal initiating event. Mock latency is a simulation. |
+@@ -317,10 +317,18 @@ CI checks:
+ - `synthetic_fixture_note` describes what Phase 1/2 generates
+ - No real telemetry, no PII, no secrets
+ 
+-### Generated Fixtures (Phase 1+)
+-- Real OpenTelemetry data from demo app
+-- Real Git commits, deployments
+-- Stored in test data bucket, versioned
++### Generated Demo Evidence and Future Provider Fixtures
++
++- Phase 1A synthetic demo applications emit real OTLP telemetry for their
++  executed HTTP requests; the local Collector exposes it through ephemeral
++  debug/stdout output. This telemetry is not retained as a versioned fixture.
++- Deployment/configuration-change observations generated by the demo are
++  synthetic harness data, not events collected from Git or a deployment
++  provider. The demo does not collect real Git commits or deployment-provider
++  events.
++- Provider-derived Git/deployment fixtures and persistent/versioned fixture
++  storage are deferred; no test-data bucket is implemented or established by
++  this repository.
+ 
+ ### Production Data (Never in Tests)
+ - No production telemetry in tests
+@@ -429,4 +437,4 @@ pytest -m unit
+ 
+ # Schema/fixture tests
+ pytest tests/test_schema_validation.py -v
+-```
+\ No newline at end of file
++```
+diff --git a/docs/operations/development-and-release-runbook.md b/docs/operations/development-and-release-runbook.md
+index d4ae8ad..da1a2a4 100644
+--- a/docs/operations/development-and-release-runbook.md
++++ b/docs/operations/development-and-release-runbook.md
+@@ -50,6 +50,7 @@ scripts/phase1a.sh status
+ scripts/phase1a.sh run all --repeat 2
+ scripts/phase1a.sh smoke
+ scripts/phase1a.sh logs
++# Press Ctrl+C to stop following Collector logs, then run the next command.
+ scripts/phase1a.sh down
+ ~~~
+ 
+diff --git a/docs/product/user-flows.md b/docs/product/user-flows.md
+index b83c109..e067ba7 100644
+--- a/docs/product/user-flows.md
++++ b/docs/product/user-flows.md
+@@ -36,6 +36,7 @@ scripts/phase1a.sh reset
+ scripts/phase1a.sh run INC-006
+ scripts/phase1a.sh smoke
+ scripts/phase1a.sh logs
++# Press Ctrl+C to stop following Collector logs, then run the next command.
+ scripts/phase1a.sh down
+ ~~~
+ 
+@@ -85,7 +86,7 @@ Human reviews proposal -> sandbox without production credentials
+   -> human merges under normal protection rules
+ ~~~
+ 
+-Sandbox is Phase 7; remote provider writes are Phase 8 (ADR-0015). Tests passing does not grant write permission. Agents must never merge protected branches.
++The roadmap intends sandboxed remediation for Phase 7 and remote provider writes for Phase 8; ADR-0015 proposing this sequence remains Proposed. Tests passing does not grant write permission. Agents must never merge protected branches.
+ 
+ ## Failure and abstention behavior
+ 
+diff --git a/docs/security/threat-model.md b/docs/security/threat-model.md
+index 8dc0fb3..4d3109e 100644
+--- a/docs/security/threat-model.md
++++ b/docs/security/threat-model.md
+@@ -231,8 +231,28 @@ The table is a planning baseline, not a control inventory or compliance attestat
+ 
+ ## Incident Response for Security Events
+ 
+-1. **Detection** — Alert on: validation failures spike, secret scan hits, unauthorized tool calls, tenant cross-access
+-2. **Containment** — Revoke compromised credentials, isolate affected tenant/sandbox, disable agent runs
+-3. **Investigation** — Use NEXUS itself (dogfood) to trace evidence
+-4. **Remediation** — Patch, rotate, deploy via sandboxed workflow
+-5. **Postmortem** — Record in HistoricalIncident, update threat model
+\ No newline at end of file
++### Current repository-level response
++
++1. Preserve relevant GitHub Actions logs and repository/security evidence.
++2. Use a private vulnerability disclosure route only after its availability has
++   been verified; do not publish vulnerability details in a public issue.
++3. Investigate and reproduce the issue with the current repository and local
++   validation procedures.
++4. Remediate through a reviewed pull request and validate the exact commit
++   through CI. There is no configured production deployment or operational
++   incident-management system in the current repository.
++5. Record the findings and corrective documentation in the repository's
++   security materials.
++
++The availability of an external private disclosure route is currently
++unverified; see the repository-owner action in [SECURITY.md](../../SECURITY.md).
++
++### Future operational targets (not implemented)
++
++- Production alerting for validation failures, secret-scan findings, tool misuse,
++  or tenant-isolation events.
++- Tenant-isolation and AI-agent misuse monitoring, plus operational credential
++  revocation and run containment.
++- NEXUS dogfooding for incident investigation.
++- Sandboxed remediation and controlled deployment automation.
++- A durable incident-management and postmortem record system.
