@@ -25,6 +25,6 @@ No fixture IDs, provenance labels, timestamps, fixture evidence types, or Phase 
 | Ruff | Repository-wide format check and lint passed |
 | Compose integration/isolation | Two project runtime isolation passed, including scenario smoke/Collector evidence and scoped teardown; temporary project containers were absent after teardown, and unrelated containers remained running |
 | CLI/benchmark | `nexus-benchmark --help`, `list`, and `validate` passed; all 22 benchmark cases valid. Phase 1A lock check and Compose config validation passed |
-| Hosted CI / Draft PR | [Draft PR #7](https://github.com/gm-prog/NEXUS-/pull/7), open against `master`; [CI run 49656702141](https://github.com/gm-prog/NEXUS-/actions/runs/49656702141) was pending on head `274f1d284108f30ce8728bb81aa19920175bd6b7` when this evidence was recorded |
+| Hosted CI / Draft PR | [Draft PR #7](https://github.com/gm-prog/NEXUS-/pull/7), open against `master`; [CI run 49656846948](https://github.com/gm-prog/NEXUS-/actions/runs/49656846948) passed on head `f264cfdc9667848a68ebb7d2e713e2399850769e`: both Python validation jobs and wheel smoke passed, including Python 3.12 Compose smoke and scoped cleanup |
 
 The Phase 1A smoke remains the runtime integration boundary: it exercises only INC-001, INC-005, and INC-006, with bounded virtual fault behavior and ephemeral Collector output. This package does not implement INC-002 through INC-010 or durable telemetry/state storage.
