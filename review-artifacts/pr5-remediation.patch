@@ -38,10 +38,10 @@ index 91306db..a8577b1 100644
  | Phase 1A app | Separate FastAPI/Uvicorn, HTTPX and OpenTelemetry project | apps/phase1a/pyproject.toml |
  | Demo runtime | Compose: gateway, checkout, order, payment, PayCo mock, Collector | apps/phase1a/compose.yaml |
 diff --git a/docs/development/feature-backlog.md b/docs/development/feature-backlog.md
-index dd0e0eb..3c8913f 100644
+index dd0e0eb..88c8a81 100644
 --- a/docs/development/feature-backlog.md
 +++ b/docs/development/feature-backlog.md
-@@ -20,9 +20,9 @@ This decomposes the roadmap's full eleven-application-service topology and ten-s
+@@ -20,17 +20,17 @@ This decomposes the roadmap's full eleven-application-service topology and ten-s
  
  | ID | Work | Dependencies | Acceptance evidence |
  |---|---|---|---|
@@ -53,9 +53,10 @@ index dd0e0eb..3c8913f 100644
  | P1B-004 | Add distinct user-service/auth-service and INC-003 index-drop scenario | P1B-001/002 | Two processes, DB/index/query evidence, correct roles |
  | P1B-005 | Add product-service and INC-004 Redis/cache-storm scenario | P1B-001/002 | Distinct process, Redis outage/failover evidence, external/system trigger preserved |
  | P1B-006 | Add notification-service and INC-007 memory/OOM behavior | P1B-001/002 | Distinct worker, bounded pressure, OOM/restart evidence, safe cleanup |
-@@ -30,7 +30,7 @@ This decomposes the roadmap's full eleven-application-service topology and ten-s
+ | P1B-007 | Add analytics-service and INC-008 CPU/recursion diagnostics | P1B-001/002 | Distinct process, bounded stress, attributable diagnostic evidence |
  | P1B-008 | Add email-service and INC-009 queue backlog | P1B-001/002 | Separate worker from notification-service, queue depth/backlog/stuck-job evidence |
- | P1B-009 | Complete inventory-service/Kafka consumer and INC-010 poison message | P1B-003/002 | Consumer crash/lag/message evidence; do not invent producer role; deterministic cleanup |
+-| P1B-009 | Complete inventory-service/Kafka consumer and INC-010 poison message | P1B-003/002 | Consumer crash/lag/message evidence; do not invent producer role; deterministic cleanup |
++| P1B-009 | Complete inventory-service/Kafka consumer and INC-010 poison message | P1B-002 | Consumer crash/lag/message evidence; do not invent producer role; deterministic cleanup |
  | P1B-010 | ClickHouse telemetry measurement prototype | P1B-001 and representative generation | ADR-0006 telemetry battery, raw results, commands and load profile |
 -| P1B-011 | PostgreSQL application-state measurement prototype | P1B-001 and initial relational contract | ADR-0006 transaction/query/JSON battery and SQLAlchemy/Alembic migration evidence |
 +| P1B-011 | PostgreSQL application-state measurement prototype | P1B-001 (including its defined and reviewed initial relational contract) | ADR-0006 transaction/query/JSON battery and SQLAlchemy/Alembic migration evidence |
