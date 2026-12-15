@@ -14,7 +14,7 @@
 - [x] Repository structure with Python packaging
 - [x] Architecture documentation (7 docs)
 - [x] Security documentation (threat model, permission model)
-- [x] 16 ADRs recording accepted decisions, proposals, and corrective trade-offs
+- [x] 14 ADRs recording the original Phase 0 decisions and corrective trade-offs
 - [x] JSON Schema for incident cases and evaluation results
 - [x] 22 incident scenario fixtures (5 ambiguous/insufficient_evidence)
 - [x] Validation CLI (`nexus-benchmark`)
