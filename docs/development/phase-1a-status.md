@@ -10,6 +10,8 @@ The implementation runtime was separately verified at `d85a62faef33f5c1af32d1173
 
 The pre-merge statements retained later in this document are historical snapshots and are superseded by this current-state addendum.
 
+## Historical pre-merge status snapshot — superseded
+
 **Status: Phase 1A implementation evidence is verified for implementation commit `d85a62faef33f5c1af32d1173e5869ff726e6672`; all 13 inline review threads are resolved. This is a status-only follow-up documenting that evidence and does not change runtime code.** Hosted CI run `49597338265` passed for implementation commit `d85a62faef33f5c1af32d1173e5869ff726e6672`. WSL/Docker verification used the exact three-file patch later committed as `d85a62faef33f5c1af32d1173e5869ff726e6672`, based on `122e7cd9bba4fcc8c7f0c22affef04e4f7a26b66`; the Windows and WSL binary patch SHA-256 values matched before commit. See “Latest Collector evidence fix verification” for test/runtime details and provenance. Resolved inline threads do not constitute a formal GitHub APPROVED review; final merge approval remains pending. This does not declare NEXUS production-ready or the broader platform complete. The topology remains four application services (`api-gateway`, `checkout-service`, `order-service`, `payment-service`), the separate `payco-mock`, and one local Collector. Only INC-001, INC-005, and INC-006 are implemented. Phase 1B remains planned.
 
 ## Scope and fixture constraints
