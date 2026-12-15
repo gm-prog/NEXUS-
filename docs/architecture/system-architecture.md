@@ -1,6 +1,6 @@
 # NEXUS System Architecture
 
-> **Status:** All components marked **PLANNED** or **DESIGNED**. None are **IMPLEMENTED** in Phase 0.
+> **Status:** This is the future platform architecture target, not a diagram of the current deployment. Phase 0 benchmark tooling and the bounded Phase 1A local synthetic demo are implemented. Durable ingestion/storage, platform UI, incident detection, AI investigator, evaluation runner, and remediation remain planned.
 
 ## High-Level Architecture
 
@@ -176,8 +176,9 @@ Human-Reviewed Remediation Proposal → Sandbox Validation → PR
 
 | Phase | Focus | Key Deliverables |
 |-------|-------|------------------|
-| 0 | Foundation & Benchmark | Docs, schemas, 20+ cases, validator, tests, CI |
-| 1 | Demo App & Telemetry | Instrumented services, fault injection, local OTel |
+| 0 | Foundation & Benchmark | Docs, schemas, 22 cases, validator, tests, CI |
+| 1A | Local deterministic demo | Four app services, PayCo mock, local Collector; INC-001/005/006 only |
+| 1B | Full scenario demo and measurements | Eleven app services, INC-001…010, ClickHouse and PostgreSQL measurement prototypes |
 | 2 | Evidence Storage & Correlation | Persisted telemetry/state, deterministic queries |
 | 3 | Detection & UI | Incident candidates, timeline, topology, evidence links |
 | 4 | Read-Only AI Investigator | Structured workflow, read-only tools, audit trail |
@@ -196,6 +197,9 @@ Human-Reviewed Remediation Proposal → Sandbox Validation → PR
 - [ADR-0005: Frozen Benchmark Snapshots](decisions/ADR-0005-frozen-benchmark-snapshots.md)
 - [ADR-0006: Telemetry & State Store Criteria](decisions/ADR-0006-telemetry-state-store-criteria.md)
 - [ADR-0007: Product Naming](decisions/ADR-0007-product-naming.md)
+- [ADR-0008–0014: Benchmark contracts, execution classes, projection, assets, temporal integrity and sign-off](decisions/)
+- [ADR-0015: Remediation Sandbox vs Git-Provider Sequencing](decisions/ADR-0015-remediation-sandbox-git-provider-sequencing.md)
+- [ADR-0016: Phase 1A Local Demo Runtime](decisions/ADR-0016-phase-1a-demo-runtime.md)
 
 ## Open Questions
 
