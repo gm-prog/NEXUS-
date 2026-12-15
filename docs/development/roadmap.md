@@ -1,6 +1,6 @@
 # NEXUS Development Roadmap
 
-> **Status:** Phase 0 is implemented. Phase 1A has a bounded local demo implementation; its verification state is recorded in [Phase 1A Status](phase-1a-status.md). Phase 1B and later phases remain planned. The historical [Phase 0 Status](phase-0-status.md) retains its original verification evidence.
+> **Status:** Phase 0 is implemented. Phase 1A is implemented, verified, and merged; see [Phase 1A Status](phase-1a-status.md) for exact implementation/runtime and post-merge CI provenance. Phase 1B and later phases remain planned. The historical [Phase 0 Status](phase-0-status.md) retains its original verification evidence.
 
 ---
 
@@ -14,7 +14,7 @@
 - [x] Repository structure with Python packaging
 - [x] Architecture documentation (7 docs)
 - [x] Security documentation (threat model, permission model)
-- [x] 14 ADRs recording key decisions and corrective trade-offs
+- [x] 16 ADRs recording accepted decisions, proposals, and corrective trade-offs
 - [x] JSON Schema for incident cases and evaluation results
 - [x] 22 incident scenario fixtures (5 ambiguous/insufficient_evidence)
 - [x] Validation CLI (`nexus-benchmark`)
@@ -36,7 +36,7 @@
 
 ## Phase 1 — Reproducible Demo Application and Telemetry (Phases 1A/1B) 🟡 PARTIAL
 
-**Status note:** Phase 1A code and isolated app tests are implemented in this change. Full Compose/Collector behavior has not been verified in this sandbox because Docker is unavailable; see [Phase 1A Status](phase-1a-status.md). Do not call Phase 1A complete until every listed exit criterion is evidenced. Phase 1B remains planned.
+**Status note:** Phase 1A's bounded implementation, WSL/Docker runtime evidence, and exact-merge CI verification are complete. PR #4 is merged. The demo is limited to INC-001/005/006 and its non-durable local Collector; this does not complete the full Phase 1 scope. Phase 1B remains planned.
 
 **Goal:** Build and instrument a deterministic local demo whose emitted evidence can be checked against the incident fixtures. Counts below refer to application services; mocks and infrastructure are counted separately.
 
@@ -53,19 +53,19 @@
 - INC-006: exercise the gateway configuration/rate-limit fault and its payment/checkout/order impact roles.
 
 **Deliverables:**
-- [ ] Deterministic trigger/reset interface with health checks.
-- [ ] Fault-injection harness; the dedicated chaos-tool choice (e.g. Chaos Mesh versus a custom harness) remains open pending workload-based evidence.
-- [ ] OpenTelemetry traces, metrics, and logs appropriate to each scenario.
-- [ ] Local OTel Collector exporting to stdout/file only (**non-durable proof sink**).
-- [ ] Deployment/configuration-change observations where fixture records exist.
-- [ ] Docker Compose and repeatable demo/test-harness assertions.
-- [ ] Fixture-to-demo mapping with preserved roles and limitations in [Testing Strategy](testing-strategy.md).
+- [x] Deterministic trigger/reset interface with health checks.
+- [x] Bounded deterministic fault-injection harness; the dedicated chaos-tool choice remains open pending workload-based evidence.
+- [x] OpenTelemetry traces, metrics, and logs appropriate to each scenario.
+- [x] Local OTel Collector exporting to stdout/file only (**non-durable proof sink**).
+- [x] Synthetic deployment/configuration-change observations where fixture records exist.
+- [x] Docker Compose and repeatable demo/test-harness assertions.
+- [x] Fixture-to-demo mapping with preserved roles and limitations in [Testing Strategy](testing-strategy.md).
 
 **Exit criteria:**
-- [ ] The four application services and mock dependency start and reset reproducibly.
-- [ ] INC-001/005/006 assertions observe their specified triggers, causal paths, and available evidence classes.
-- [ ] Demo telemetry added beyond a fixture's evidence catalog is labelled as supplemental instrumentation.
-- [ ] Collector output and assertion results can be inspected locally; no durable storage or AI is implied.
+- [x] The four application services and mock dependency start and reset reproducibly.
+- [x] INC-001/005/006 assertions observe their specified triggers, causal paths, and available evidence classes.
+- [x] Demo telemetry added beyond a fixture's evidence catalog is labelled as supplemental instrumentation.
+- [x] Collector output and assertion results can be inspected locally; no durable storage or AI is implied.
 
 ### Phase 1B — Full Phase 1 scenario topology
 
