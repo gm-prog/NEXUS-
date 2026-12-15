@@ -102,7 +102,7 @@ NEXUS does not claim to be an all-knowing autonomous SRE. The design favors expl
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
-> **Legend:** All components marked **(PLANNED)** are not implemented in Phase 0.
+ > **Legend:** The diagram describes the future platform target. The bounded Phase 1A demo is implemented separately under `apps/phase1a/`; every unmarked platform component remains planned. The diagram is not a deployment diagram.
 
 ## Implementation Status
 
@@ -114,11 +114,11 @@ NEXUS does not claim to be an all-knowing autonomous SRE. The design favors expl
 | Validation CLI (`nexus-benchmark`) | ✅ IMPLEMENTED (installed console script) |
 | Agent-view / ground-truth separation | ✅ IMPLEMENTED (allowlisted projection + temporal cutoff, tested) |
 | Verification-step execution policy | ✅ IMPLEMENTED (`read_only` / `staging_experiment` / `human_approval_required`, registered-tool allowlist) |
-| Automated tests (pytest) | ✅ VERIFIED (383 local tests; dated local/hosted evidence in status report) |
+| Automated tests (pytest) | ✅ VERIFIED (439 root tests at the Phase 1A implementation verification SHA; 11 Phase 1A app tests; see exact provenance in the status report) |
 | Linting/formatting (Ruff) | ✅ IMPLEMENTED |
 | CI (GitHub Actions) | ✅ IMPLEMENTED (triggers on `master`) |
 | Dependency lockfile | ✅ COMMITTED (`uv.lock`; strict runtime/dev/build installs and hash-checked wheel smoke) |
-| Phase 1A local synthetic demo and non-durable OTLP proof sink | 🟡 IMPLEMENTED; hosted CI and WSL/Docker verification passed at code SHA `10968ea2c7dc25bcb37c5006f069a65a0dce0420` (see [Phase 1A app](apps/phase1a/README.md) and [status](docs/development/phase-1a-status.md)); independent review remains |
+| Phase 1A local synthetic demo and non-durable OTLP proof sink | ✅ IMPLEMENTED; PR #4 merged at `a01fe314c2518b14e34beb1de98d8e2fba02e330`; exact merge-commit CI run `49600396408` passed; WSL/Docker evidence is recorded in [Phase 1A status](docs/development/phase-1a-status.md) |
 | Operational telemetry ingestion pipeline | ❌ PLANNED (Phase 2+) |
 | AI investigation agent | ❌ PLANNED (Phase 4+) |
 | UI / Dashboard | ❌ PLANNED (Phase 3+) |
@@ -126,10 +126,9 @@ NEXUS does not claim to be an all-knowing autonomous SRE. The design favors expl
 | Remediation sandbox | ❌ PLANNED (Phase 7+) |
 | GitHub App integration | ❌ PLANNED (Phase 8+) |
 
-For the commands that were actually executed and their results, see
-[Phase 0 Status](docs/development/phase-0-status.md).
+For commands and verification provenance, see the [Phase 0 status](docs/development/phase-0-status.md), [Phase 1A status](docs/development/phase-1a-status.md), and [development/release runbook](docs/operations/development-and-release-runbook.md).
 
-**Readiness:** Phase 0 remains the validated benchmark foundation. Phase 1A is a local deterministic demo, not the operational telemetry ingestion platform; Phase 1B and later phases remain planned. Hosted CI run [49541098012](https://github.com/gm-prog/NEXUS-/actions/runs/49541098012) and local WSL/Docker verification passed for code SHA `10968ea2c7dc25bcb37c5006f069a65a0dce0420`; this later documentation-only reconciliation was not part of those runs. The historical [Phase 0 status report](docs/development/phase-0-status.md) remains unchanged. No diagnosis-accuracy result or production readiness is claimed. See the [Phase 1A status report](docs/development/phase-1a-status.md) for evidence, historical CI failures, and the remaining independent-review gate.
+**Readiness:** Phase 0 is the validated benchmark foundation. Phase 1A is merged and verified as a local synthetic demo, not an operational telemetry ingestion platform. The post-merge push workflow [49600396408](https://github.com/gm-prog/NEXUS-/actions/runs/49600396408) passed on exact merge commit `a01fe314c2518b14e34beb1de98d8e2fba02e330`. Phase 1B and later phases remain planned. No diagnosis-accuracy result, production readiness, or production deployment is claimed. See the [Phase 1A status report](docs/development/phase-1a-status.md) for the separate implementation-SHA WSL/Docker verification and the historical CI chronology.
 
 ## Quick Start
 
@@ -205,7 +204,7 @@ scripts/phase1a.sh down
 
 Every command uses a checkout-specific Compose project name (`scripts/phase1a.sh project` prints it; `NEXUS_PHASE1A_COMPOSE_PROJECT` overrides it). Windows drive, Git Bash `/c/...`, and equivalent WSL `/mnt/c/...` spellings share an identity; case-distinct POSIX paths remain distinct. The gateway uses a dynamically assigned loopback port resolved from that project's healthy Compose service, and reset, scenario traffic, and telemetry log reads remain scoped to the same project. The smoke runner keeps its bounded Collector checks and accepts `--verify-telemetry` only with `--scenario all`. Telemetry export is asynchronous and is not coupled to HTTP responses; a Collector failure degrades evidence but does not change a scenario response. Isolation is considered complete only after API traffic, Compose resources, and Collector evidence are verified together by the two-project Docker integration test and full telemetry smoke.
 
-This local demo covers only INC-001, INC-005 and INC-006 and exports ephemeral OTLP proof to local Collector stdout. It does not change the Phase 0 benchmark CLI contract. Hosted CI run [49541098012](https://github.com/gm-prog/NEXUS-/actions/runs/49541098012) and WSL/Docker verification passed at code SHA `10968ea2c7dc25bcb37c5006f069a65a0dce0420`; the WSL smoke verified all scenarios twice, all Collector signal types, loopback gateway binding, and scoped cleanup. The Python 3.11 hosted job skipped Compose smoke and cleanup; those steps passed in the Python 3.12 job. The earlier hosted Compose pass at `85fa998` in run `49384726745` remains historical evidence. See [Phase 1A status](docs/development/phase-1a-status.md) for exact test counts, initial WSL/Docker issues, and historical CI failures. This is not a production-readiness or AI-investigation claim.
+This local demo covers only INC-001, INC-005 and INC-006 and exports ephemeral OTLP proof to local Collector stdout. It does not change the Phase 0 benchmark CLI contract. WSL/Docker runtime verification at implementation commit `d85a62faef33f5c1af32d1173e5869ff726e6672` passed the full Phase 1A smoke and scoped cleanup. The exact PR merge commit was separately validated by post-merge CI run `49600396408`; Python 3.12 ran Compose smoke and cleanup, while Python 3.11 skipped those Compose-specific steps by workflow design. This is not a production-readiness or AI-investigation claim. See [Phase 1A status](docs/development/phase-1a-status.md) for provenance and older failed attempts.
 
 ### Command Contract
 
@@ -221,6 +220,15 @@ nexus-benchmark validate
 
 ## Documentation
 
+- [Documentation map](docs/README.md)
+- [Product requirements](docs/product/PRD.md)
+- [Technical requirements](docs/architecture/technical-requirements.md)
+- [User and operator flows](docs/product/user-flows.md)
+- [UX design brief](docs/product/UX-design-brief.md)
+- [API and integration specification](docs/integrations/API-integration-spec.md)
+- [Data-contract inventory](docs/architecture/data-contracts-and-schema-inventory.md)
+- [Feature backlog](docs/development/feature-backlog.md)
+- [Development and release runbook](docs/operations/development-and-release-runbook.md)
 - [Architecture Overview](docs/architecture/system-architecture.md)
 - [Design Principles](docs/architecture/principles.md)
 - [Domain Model](docs/architecture/domain-model.md)
