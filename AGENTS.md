@@ -45,7 +45,7 @@ A roadmap checkbox is not authorization. Proposed ADRs are not accepted decision
 - Prefer deterministic pure functions for validation, normalization, correlation, and arithmetic.
 - Use explicit timeouts, bounded retries, resource limits, and cleanup at I/O boundaries.
 - Never weaken assertions, schemas, policies, rulesets, or CI to obtain green checks.
-- Follow CONTRIBUTING.md for dependency updates. Do not refresh unrelated lockfiles.
+- Follow CONTRIBUTING.md for dependency updates. The root project uses `uv.lock`; the standalone Phase 1A project uses `apps/phase1a/uv.lock` and must be locked with `uv lock --project apps/phase1a`. Update and validate only the lockfile(s) for the manifest(s) changed; do not refresh unrelated lockfiles.
 - Verify real runtime boundaries when changing process/container/network/storage/provider behavior; unit tests alone are not runtime proof.
 - Verify required CI on the exact PR head SHA and re-check after every push.
 - Report tested SHA, commands, test counts, skipped steps, runtime environment, failures, and limitations accurately.

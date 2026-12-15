@@ -38,17 +38,18 @@ Reorder only for a documented dependency or measured constraint; update the PR a
 
 ## Cross-cutting acceptance
 
-- [ ] Trigger, result, and reset are deterministic and bounded.
-- [ ] Relevant signals are received and attributed to resource/service identity.
-- [ ] Fixture facts, synthetic observations, assumptions, supplemental instrumentation are labelled separately.
-- [ ] Negative and failure paths, including partial dependency failure, are tested.
-- [ ] No production endpoints, real third-party credentials, or secrets.
-- [ ] Project isolation and scoped cleanup are tested.
-- [ ] Locks, Ruff, unit/contract/integration tests and exact-head CI pass.
-- [ ] Docs and status evidence update in same PR.
+- [ ] For scenario packages that introduce trigger/result/reset behavior, those operations are deterministic and bounded.
+- [ ] Relevant signals are received and attributed to resource/service identity where the package introduces or changes that behavior.
+- [ ] Fixture facts, synthetic observations, assumptions, and supplemental instrumentation are labelled separately.
+- [ ] Positive and negative assertions cover the behavior introduced or changed by the package, including applicable failure paths.
+- [ ] Runtime-boundary verification, process/container/network/storage checks, project isolation, and scoped cleanup apply when a package introduces or changes those boundaries.
+- [ ] Matrix-only or contract/planning prerequisites (including P1B-001) satisfy their documented planning/contract acceptance evidence; they do not require artificial runtime tests for behavior they do not implement.
+- [ ] No production endpoints, real third-party credentials, or secrets are introduced.
+- [ ] Applicable locks, Ruff, unit/contract/integration tests, and exact-head CI pass.
+- [ ] Docs and status evidence update in the same PR.
 
 ## Definition of done
 
-A package is done only when code/tests/docs agree; positive and negative assertions pass; runtime behavior is verified for cross-process/container/network/storage boundaries; exact-head CI succeeds; PR has no unrelated scope; and status is reconciled after merge.
+A package is done only when its code/tests/docs agree; positive and negative assertions pass for the behavior it introduces or changes; runtime behavior is verified at cross-process/container/network/storage boundaries when that package introduces or changes those boundaries; planning/contract-only packages satisfy their stated non-runtime acceptance evidence; exact-head CI succeeds; the PR has no unrelated scope; and status is reconciled after merge.
 
 This is a planning artifact, not a live issue tracker. Link GitHub issues only once created.

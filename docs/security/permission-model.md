@@ -1,6 +1,6 @@
 # NEXUS Permission Model
 
-> **Status:** Future platform capability design. Phase 1A implements only a synthetic bearer check for local demo-control routes; there is no general user identity, RBAC, tenant authorization, or platform capability-policy engine. This document specifies future boundaries and grants no capability.
+> **Status:** Future platform capability design. Phase 1A implements a synthetic bearer check for mutating local demo-control routes; `GET /__demo__/status` is intentionally unauthenticated and reachable from the host through the gateway's loopback-published port and from peers on the private Compose network. There is no general user identity, RBAC, tenant authorization, or platform capability-policy engine. This document specifies future boundaries and grants no capability.
 
 ---
 
@@ -125,4 +125,4 @@ No capability is granted by default; all require explicit policy.
 
 ## Current implementation boundary
 
-Phase 0 has no authentication, authorization, or capability-enforcement code. Phase 1A adds a demo-specific bearer check for synthetic control endpoints and isolates services in a local Compose network. This is not user authentication, RBAC, tenant isolation, a general policy engine, or authorization for any future investigator tool. The capability matrix above remains a future design target.
+Phase 0 has no authentication, authorization, or capability-enforcement code. Phase 1A adds a demo-specific bearer check for mutating synthetic control endpoints and isolates services in a local Compose network. The read-only `GET /__demo__/status` route is intentionally unauthenticated; host access is limited to the gateway's loopback-published port, while peers on the private Compose network can also reach it. The bearer check is not user authentication, RBAC, tenant isolation, a general policy engine, or authorization for any future investigator tool. The capability matrix above remains a future design target.

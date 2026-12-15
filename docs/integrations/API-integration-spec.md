@@ -18,8 +18,10 @@ This is a source-backed inventory, not an externally supported API or generated 
 
 | Service | Method | Path | Purpose / access |
 |---|---|---|---|
-| All app services + mock | GET | /health/live | Liveness on private Compose network |
-| All app services + mock | GET | /health/ready | Readiness on private Compose network |
+| api-gateway | GET | /health/live | Gateway liveness; host access via the loopback-published gateway port and peers on the private Compose network |
+| Backend app services + mock | GET | /health/live | Backend liveness; private Compose network only |
+| api-gateway | GET | /health/ready | Gateway readiness; host access via the loopback-published gateway port and peers on the private Compose network |
+| Backend app services + mock | GET | /health/ready | Backend readiness; private Compose network only |
 | api-gateway | POST | /api/v1/checkout | Proxy to checkout-service; gateway only |
 | api-gateway | POST | /api/v1/orders | Proxy to order-service; gateway only |
 | api-gateway | POST | /api/v1/payments | Proxy to payment-service; gateway only |
@@ -41,7 +43,7 @@ Implementation/tests are authoritative for actual payloads. Known cases:
 - INC-001 controlled synthetic payment failure is HTTP 500.
 - INC-005 virtual PayCo latency produces HTTP 504 without a 30-second sleep.
 - INC-006 distinguishes 429 rate limit from 5xx; downstream transport failure may return 503.
-- Unauthorized demo controls return 403; unsupported scenario IDs 404; rejected state may return 409; downstream control failure 502.
+- Unauthorized mutating demo-control requests return 403. The gateway route `/__demo__/trigger/{case_id}` returns 404 for unsupported scenario IDs. An authorized `/__internal__/scenario` request returns 200 for the supplied `case_id` and may set or clear the mapped local fault flag on payment-service or payco-mock; that internal state-control route does not validate scenario IDs. Rejected state may return 409; downstream control failure 502.
 - Collector failure must not change scenario HTTP behavior.
 
 Do not assume idempotency, retry safety, pagination, compatibility, or public stability where not explicitly specified and tested.

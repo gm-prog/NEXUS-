@@ -19,7 +19,7 @@ Key principles:
 
 - All external data (logs, telemetry, code, runbooks, issues) is **untrusted**
 - Model outputs are **not authorization** — enforcement happens at tool/policy boundary
-- Phase 1A's `local-demo-only` bearer value protects synthetic demo-control routes; it is not user identity, production authentication, or general authorization
+- Phase 1A's `local-demo-only` bearer value protects mutating synthetic demo-control routes. `GET /__demo__/status` is intentionally unauthenticated and exposes limited demo state to host clients through the gateway's loopback-published port and to peers on the private Compose network. The bearer value is not user identity, production authentication, or general authorization.
 - No production-mutating permissions in early phases
 - Sandbox escape and network abuse are explicit threats for future remediation phase
 - Benchmark answer/time leakage is a contamination risk; future evidence is rejected
