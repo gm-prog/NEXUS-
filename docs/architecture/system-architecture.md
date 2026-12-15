@@ -190,16 +190,16 @@ Human-Reviewed Remediation Proposal → Sandbox Validation → PR
 
 ## Decisions Recorded in ADRs
 
-- [ADR-0001: Evidence-First Architecture](decisions/ADR-0001-evidence-first-architecture.md)
-- [ADR-0002: Benchmark Format](decisions/ADR-0002-benchmark-format.md)
-- [ADR-0003: Modular Monolith First](decisions/ADR-0003-modular-monolith-first.md)
-- [ADR-0004: Read-Only Investigation](decisions/ADR-0004-read-only-investigation.md)
-- [ADR-0005: Frozen Benchmark Snapshots](decisions/ADR-0005-frozen-benchmark-snapshots.md)
-- [ADR-0006: Telemetry & State Store Criteria](decisions/ADR-0006-telemetry-state-store-criteria.md)
-- [ADR-0007: Product Naming](decisions/ADR-0007-product-naming.md)
-- [ADR-0008–0014: Benchmark contracts, execution classes, projection, assets, temporal integrity and sign-off](decisions/)
-- [ADR-0015: Remediation Sandbox vs Git-Provider Sequencing](decisions/ADR-0015-remediation-sandbox-git-provider-sequencing.md)
-- [ADR-0016: Phase 1A Local Demo Runtime](decisions/ADR-0016-phase-1a-demo-runtime.md)
+- [ADR-0001: Evidence-First Architecture](../decisions/ADR-0001-evidence-first-architecture.md)
+- [ADR-0002: Benchmark Format](../decisions/ADR-0002-benchmark-format.md)
+- [ADR-0003: Modular Monolith First](../decisions/ADR-0003-modular-monolith-first.md)
+- [ADR-0004: Read-Only Investigation](../decisions/ADR-0004-read-only-investigation.md)
+- [ADR-0005: Frozen Benchmark Snapshots](../decisions/ADR-0005-frozen-benchmark-snapshots.md)
+- [ADR-0006: Telemetry & State Store Criteria](../decisions/ADR-0006-telemetry-state-store-criteria.md)
+- [ADR-0007: Product Naming](../decisions/ADR-0007-product-naming.md)
+- [ADR-0008–0014: Benchmark contracts, execution classes, projection, assets, temporal integrity and sign-off](../decisions/)
+- [ADR-0015: Remediation Sandbox vs Git-Provider Sequencing](../decisions/ADR-0015-remediation-sandbox-git-provider-sequencing.md)
+- [ADR-0016: Phase 1A Local Demo Runtime](../decisions/ADR-0016-phase-1a-demo-runtime.md)
 
 ## Open Questions
 
