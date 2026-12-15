@@ -18,7 +18,7 @@ import os
 import re
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -28,27 +28,38 @@ ENV_OVERRIDE = "NEXUS_PHASE1A_COMPOSE_PROJECT"
 DIGEST_LENGTH = 12
 _VALID_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 _DRIVE_PREFIX = re.compile(r"^([a-z]):/(.*)$", re.IGNORECASE)
-# Git Bash's /<drive>/... spelling collides with ordinary POSIX roots. Keep the
-# explicitly ambiguous /h/... spelling POSIX; /home/... does not match this form.
-_GIT_BASH_PREFIX = re.compile(r"^/([a-gij-z])/(.*)$", re.IGNORECASE)
+_GIT_BASH_PREFIX = re.compile(r"^/([a-z])/(.*)$", re.IGNORECASE)
 _WSL_PREFIX = re.compile(r"^/mnt/([a-z])/(.*)$", re.IGNORECASE)
+PathFlavor = Literal["windows", "git-bash", "wsl", "posix"]
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent
 
 
-def normalize_path(value: str) -> str:
+def _runtime_path_flavor() -> PathFlavor:
+    if os.environ.get("MSYSTEM"):
+        return "git-bash"
+    if os.environ.get("WSL_DISTRO_NAME") or os.environ.get("WSL_INTEROP"):
+        return "wsl"
+    return "windows" if os.name == "nt" else "posix"
+
+
+def normalize_path(value: str, *, flavor: PathFlavor | None = None) -> str:
     """Normalize a path string so bash and Python hash the same checkout identically.
 
     Windows drive paths, Git Bash ``/c/...`` paths, and WSL ``/mnt/c/...`` paths
-    share a case-insensitive Windows identity. POSIX paths retain their case.
+    share a case-insensitive Windows identity. Slash-prefixed Windows forms are
+    recognized only when their path flavor is explicit or detected at runtime.
     """
-    normalized = value.replace("\\", "/")
-    wsl = _WSL_PREFIX.match(normalized)
-    drive = _DRIVE_PREFIX.match(normalized)
-    git_bash = _GIT_BASH_PREFIX.match(normalized)
-    windows = drive or wsl
+    path_flavor = _runtime_path_flavor() if flavor is None else flavor
+    windows_path = value.replace("\\", "/")
+    windows = _DRIVE_PREFIX.match(windows_path)
+    normalized = windows_path if windows or path_flavor != "posix" else value
+    wsl = _WSL_PREFIX.match(normalized) if path_flavor == "wsl" else None
+    git_bash = _GIT_BASH_PREFIX.match(normalized) if path_flavor == "git-bash" else None
     if windows:
         normalized = f"win:{windows.group(1).lower()}:/{windows.group(2)}".casefold()
+    elif wsl:
+        normalized = f"win:{wsl.group(1).lower()}:/{wsl.group(2)}".casefold()
     elif git_bash:
         normalized = f"win:{git_bash.group(1).lower()}:/{git_bash.group(2)}".casefold()
     elif normalized.startswith("//"):
@@ -56,21 +67,19 @@ def normalize_path(value: str) -> str:
     return normalized.rstrip("/") or "/"
 
 
-def canonical_checkout_path(checkout: str | Path) -> str:
+def canonical_checkout_path(checkout: str | Path, *, flavor: PathFlavor | None = None) -> str:
     value = os.fspath(checkout)
-    if (
-        _DRIVE_PREFIX.match(value.replace("\\", "/"))
-        or _GIT_BASH_PREFIX.match(value.replace("\\", "/"))
-        or _WSL_PREFIX.match(value.replace("\\", "/"))
-    ):
-        return normalize_path(value)
-    if value.replace("\\", "/").startswith("/"):
-        return normalize_path(value)
-    return normalize_path(os.path.realpath(Path(checkout).resolve()))
+    path_flavor = _runtime_path_flavor() if flavor is None else flavor
+    if _DRIVE_PREFIX.match(value.replace("\\", "/")) or value.startswith("/"):
+        return normalize_path(value, flavor=path_flavor)
+    return normalize_path(os.path.realpath(Path(checkout).resolve()), flavor=path_flavor)
 
 
 def project_name(
-    checkout: str | Path = REPO_ROOT, *, environ: Mapping[str, str] | None = None
+    checkout: str | Path = REPO_ROOT,
+    *,
+    environ: Mapping[str, str] | None = None,
+    flavor: PathFlavor | None = None,
 ) -> str:
     """Return the Compose project name for ``checkout``.
 
@@ -86,7 +95,9 @@ def project_name(
                 "use lowercase letters, digits, hyphens or underscores"
             )
         return override
-    digest = hashlib.sha256(canonical_checkout_path(checkout).encode("utf-8")).hexdigest()
+    digest = hashlib.sha256(
+        canonical_checkout_path(checkout, flavor=flavor).encode("utf-8")
+    ).hexdigest()
     return f"{PREFIX}-{digest[:DIGEST_LENGTH]}"
 
 

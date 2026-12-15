@@ -55,18 +55,26 @@ def gateway_url() -> str:
     output = _run("ps", "--format", "json", "api-gateway")
     try:
         rows = _compose_rows(output)
-        gateway = next(
+        gateways = [
             row
             for row in rows
             if row.get("Project") == PROJECT_NAME
             and row.get("Service") == "api-gateway"
             and isinstance(row.get("Name"), str)
             and row["Name"].startswith(f"{PROJECT_NAME}-api-gateway-")
-        )
-    except (json.JSONDecodeError, StopIteration, AttributeError, TypeError) as exc:
+        ]
+    except (json.JSONDecodeError, AttributeError, TypeError) as exc:
         raise GatewayResolutionError(
             "this Compose project's api-gateway container is absent"
         ) from exc
+    if not gateways:
+        raise GatewayResolutionError("this Compose project's api-gateway container is absent")
+    if len(gateways) != 1:
+        raise GatewayResolutionError(
+            "this Compose project's api-gateway container is ambiguous "
+            f"({len(gateways)} matching containers)"
+        )
+    gateway = gateways[0]
     if gateway.get("State", "").casefold() != "running":
         raise GatewayResolutionError("this Compose project's api-gateway container is not running")
     if gateway.get("Health", "").casefold() != "healthy":

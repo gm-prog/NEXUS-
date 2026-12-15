@@ -83,6 +83,19 @@ def test_gateway_resolution_fails_closed(
         phase1a_gateway.gateway_url()
 
 
+def test_gateway_resolution_rejects_multiple_matching_containers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rows = [_gateway_row(), _gateway_row(Name=f"{phase1a_gateway.PROJECT_NAME}-api-gateway-2")]
+    monkeypatch.setattr(
+        phase1a_gateway,
+        "_run",
+        lambda *args: json.dumps(rows) if args[0] == "ps" else "127.0.0.1:49152",
+    )
+    with pytest.raises(RuntimeError, match="2 matching containers"):
+        phase1a_gateway.gateway_url()
+
+
 def test_gateway_accepts_compose_newline_delimited_json(monkeypatch: pytest.MonkeyPatch) -> None:
     row = _gateway_row()
     monkeypatch.setattr(

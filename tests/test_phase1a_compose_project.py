@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from scripts import phase1a_project
 from scripts.phase1a_project import (
     ENV_OVERRIDE,
     canonical_checkout_path,
@@ -27,18 +28,41 @@ def _environment(**overrides: str) -> dict[str, str]:
 
 
 def test_normalize_path_agrees_for_windows_and_posix_spellings() -> None:
-    assert normalize_path("C:\\Users\\Name\\Repo") == "win:c:/users/name/repo"
-    assert normalize_path("/c/Users/Name/Repo") == "win:c:/users/name/repo"
-    assert normalize_path("/mnt/c/Users/Name/Repo") == "win:c:/users/name/repo"
-    assert normalize_path("/home/name/repo/") == "/home/name/repo"
-    assert normalize_path("\\home\\name\\repo") == "/home/name/repo"
-    assert normalize_path("/h/work/Repo") == "/h/work/Repo"
-    assert normalize_path("/mnt/Repo") == "/mnt/Repo"
+    expected = "win:c:/users/name/repo"
+    assert normalize_path("C:\\Users\\Name\\Repo", flavor="windows") == expected
+    assert normalize_path("/c/Users/Name/Repo", flavor="git-bash") == expected
+    assert normalize_path("/mnt/c/Users/Name/Repo", flavor="wsl") == expected
+    assert normalize_path("/home/name/repo/", flavor="posix") == "/home/name/repo"
+    assert normalize_path("/h/work/Repo", flavor="posix") == "/h/work/Repo"
+    assert normalize_path("/mnt/Repo", flavor="posix") == "/mnt/Repo"
+    assert normalize_path("/x/Work/Repo", flavor="posix") == "/x/Work/Repo"
+    assert normalize_path("/x/Work/Repo", flavor="git-bash") == "win:x:/work/repo"
 
 
 def test_posix_path_identity_preserves_case_and_distinct_directories() -> None:
-    assert normalize_path("/work/Repo") != normalize_path("/work/repo")
-    assert canonical_checkout_path("/h/Repo") != canonical_checkout_path("/h/repo")
+    assert normalize_path("/work/Repo", flavor="posix") != normalize_path(
+        "/work/repo", flavor="posix"
+    )
+    assert canonical_checkout_path("/h/Repo", flavor="posix") != canonical_checkout_path(
+        "/h/repo", flavor="posix"
+    )
+
+
+def test_runtime_path_flavor_is_detected_from_shell_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(phase1a_project.os, "name", "posix")
+    monkeypatch.delenv("MSYSTEM", raising=False)
+    monkeypatch.delenv("WSL_DISTRO_NAME", raising=False)
+    monkeypatch.delenv("WSL_INTEROP", raising=False)
+    assert normalize_path("/x/Work/Repo") == "/x/Work/Repo"
+
+    monkeypatch.setenv("MSYSTEM", "MINGW64")
+    assert normalize_path("/x/Work/Repo") == "win:x:/work/repo"
+    monkeypatch.delenv("MSYSTEM")
+
+    monkeypatch.setenv("WSL_DISTRO_NAME", "Ubuntu")
+    assert normalize_path("/mnt/c/Work/Repo") == "win:c:/work/repo"
 
 
 def test_project_name_is_stable_and_valid_for_one_checkout(tmp_path: Path) -> None:
@@ -60,9 +84,9 @@ def test_project_name_differs_per_checkout(tmp_path: Path) -> None:
 
 def test_windows_git_bash_and_wsl_checkout_names_match() -> None:
     identities = [
-        project_name(r"C:\Users\Name\Repo", environ={}),
-        project_name("/c/Users/Name/Repo", environ={}),
-        project_name("/mnt/c/Users/Name/Repo", environ={}),
+        project_name(r"C:\Users\Name\Repo", environ={}, flavor="windows"),
+        project_name("/c/Users/Name/Repo", environ={}, flavor="git-bash"),
+        project_name("/mnt/c/Users/Name/Repo", environ={}, flavor="wsl"),
     ]
     assert len(set(identities)) == 1
 
