@@ -9,6 +9,17 @@ import pytest
 from scripts import phase1a_gateway, phase1a_smoke
 
 
+def _gateway_row(**overrides: str) -> dict[str, str]:
+    return {
+        "Project": phase1a_gateway.PROJECT_NAME,
+        "Service": "api-gateway",
+        "Name": f"{phase1a_gateway.PROJECT_NAME}-api-gateway-1",
+        "State": "running",
+        "Health": "healthy",
+        **overrides,
+    }
+
+
 @pytest.mark.parametrize("binding", ["127.0.0.1:49152", "[::1]:49152"])
 def test_gateway_url_requires_running_healthy_container_and_loopback(
     monkeypatch: pytest.MonkeyPatch, binding: str
@@ -18,7 +29,7 @@ def test_gateway_url_requires_running_healthy_container_and_loopback(
     def fake_run(*args: str) -> str:
         calls.append(args)
         if args[:3] == ("ps", "--format", "json"):
-            return json.dumps([{"Service": "api-gateway", "State": "running", "Health": "healthy"}])
+            return json.dumps([_gateway_row()])
         return binding
 
     monkeypatch.setattr(phase1a_gateway, "_run", fake_run)
@@ -36,22 +47,22 @@ def test_gateway_url_requires_running_healthy_container_and_loopback(
     [
         ([], "127.0.0.1:49152", "absent"),
         (
-            [{"Service": "api-gateway", "State": "exited", "Health": ""}],
+            [_gateway_row(State="exited", Health="")],
             "127.0.0.1:49152",
             "not running",
         ),
         (
-            [{"Service": "api-gateway", "State": "running", "Health": "starting"}],
+            [_gateway_row(Health="starting")],
             "127.0.0.1:49152",
             "not healthy",
         ),
         (
-            [{"Service": "api-gateway", "State": "running", "Health": "healthy"}],
+            [_gateway_row()],
             "0.0.0.0:49152",
             "loopback",
         ),
         (
-            [{"Service": "api-gateway", "State": "running", "Health": "healthy"}],
+            [_gateway_row()],
             "127.0.0.1:0",
             "loopback",
         ),
@@ -69,6 +80,40 @@ def test_gateway_resolution_fails_closed(
         lambda *args: json.dumps(rows) if args[0] == "ps" else binding,
     )
     with pytest.raises(RuntimeError, match=message):
+        phase1a_gateway.gateway_url()
+
+
+def test_gateway_accepts_compose_newline_delimited_json(monkeypatch: pytest.MonkeyPatch) -> None:
+    row = _gateway_row()
+    monkeypatch.setattr(
+        phase1a_gateway,
+        "_run",
+        lambda *args: (
+            json.dumps(row) + "\n" + json.dumps({"Service": "other"})
+            if args[0] == "ps"
+            else "127.0.0.1:49152"
+        ),
+    )
+    assert phase1a_gateway.gateway_url() == "http://127.0.0.1:49152"
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        _gateway_row(Project="another-project"),
+        _gateway_row(Name="another-project-api-gateway-1"),
+        _gateway_row(Service="checkout-service"),
+    ],
+)
+def test_gateway_requires_selected_project_and_expected_gateway(
+    monkeypatch: pytest.MonkeyPatch, row: dict[str, str]
+) -> None:
+    monkeypatch.setattr(
+        phase1a_gateway,
+        "_run",
+        lambda *args: json.dumps([row]) if args[0] == "ps" else "127.0.0.1:49152",
+    )
+    with pytest.raises(RuntimeError, match="absent"):
         phase1a_gateway.gateway_url()
 
 

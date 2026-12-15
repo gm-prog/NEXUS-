@@ -28,6 +28,7 @@ COMPOSE = [
     "--project-name",
     project_name(ROOT),
 ]
+PROJECT_NAME = project_name(ROOT)
 
 
 class GatewayResolutionError(RuntimeError):
@@ -53,11 +54,16 @@ def gateway_url() -> str:
     """Return an HTTP URL only when this project's gateway is healthy and loopback-bound."""
     output = _run("ps", "--format", "json", "api-gateway")
     try:
-        rows = json.loads(output) if output else []
-        if isinstance(rows, dict):
-            rows = [rows]
-        gateway = next(row for row in rows if row.get("Service") == "api-gateway")
-    except (json.JSONDecodeError, StopIteration, AttributeError) as exc:
+        rows = _compose_rows(output)
+        gateway = next(
+            row
+            for row in rows
+            if row.get("Project") == PROJECT_NAME
+            and row.get("Service") == "api-gateway"
+            and isinstance(row.get("Name"), str)
+            and row["Name"].startswith(f"{PROJECT_NAME}-api-gateway-")
+        )
+    except (json.JSONDecodeError, StopIteration, AttributeError, TypeError) as exc:
         raise GatewayResolutionError(
             "this Compose project's api-gateway container is absent"
         ) from exc
@@ -70,6 +76,21 @@ def gateway_url() -> str:
     address, port = _parse_loopback_binding(binding)
     authority = f"[{address}]:{port}" if address.version == IPV6_VERSION else f"{address}:{port}"
     return f"http://{authority}"
+
+
+def _compose_rows(output: str) -> list[dict[str, object]]:
+    """Accept Compose's JSON array/object and newline-delimited object formats."""
+    if not output:
+        return []
+    try:
+        parsed = json.loads(output)
+    except json.JSONDecodeError:
+        parsed = [json.loads(line) for line in output.splitlines() if line.strip()]
+    if isinstance(parsed, dict):
+        parsed = [parsed]
+    if not isinstance(parsed, list) or any(not isinstance(row, dict) for row in parsed):
+        raise json.JSONDecodeError("expected Compose JSON objects", output, 0)
+    return parsed
 
 
 def _parse_loopback_binding(

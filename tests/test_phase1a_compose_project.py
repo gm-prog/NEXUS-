@@ -32,10 +32,13 @@ def test_normalize_path_agrees_for_windows_and_posix_spellings() -> None:
     assert normalize_path("/mnt/c/Users/Name/Repo") == "win:c:/users/name/repo"
     assert normalize_path("/home/name/repo/") == "/home/name/repo"
     assert normalize_path("\\home\\name\\repo") == "/home/name/repo"
+    assert normalize_path("/h/work/Repo") == "/h/work/Repo"
+    assert normalize_path("/mnt/Repo") == "/mnt/Repo"
 
 
 def test_posix_path_identity_preserves_case_and_distinct_directories() -> None:
     assert normalize_path("/work/Repo") != normalize_path("/work/repo")
+    assert canonical_checkout_path("/h/Repo") != canonical_checkout_path("/h/repo")
 
 
 def test_project_name_is_stable_and_valid_for_one_checkout(tmp_path: Path) -> None:

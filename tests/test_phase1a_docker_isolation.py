@@ -68,6 +68,23 @@ def _json_request(url: str, path: str, *, token: bool = False) -> dict[str, obje
         return json.loads(response.read())
 
 
+def _teardown_projects(projects: tuple[str, str]) -> None:
+    failures: list[str] = []
+    for project in projects:
+        stopped = _compose(project, "down", "--remove-orphans", "--volumes")
+        if stopped.returncode:
+            failures.append(f"teardown failed for {project}: {stopped.stdout}{stopped.stderr}")
+    for project in projects:
+        remaining = _compose(project, "ps", "--all", "--quiet")
+        if remaining.returncode:
+            failures.append(
+                f"container check failed for {project}: {remaining.stdout}{remaining.stderr}"
+            )
+        elif remaining.stdout.strip():
+            failures.append(f"containers remain in Compose project {project}: {remaining.stdout}")
+    assert not failures, "\n".join(failures)
+
+
 def test_two_compose_projects_keep_gateway_state_and_collector_reads_separate() -> None:
     if shutil.which("docker") is None:
         pytest.skip("Docker executable is unavailable; runtime isolation proof not run")
@@ -144,5 +161,4 @@ def test_two_compose_projects_keep_gateway_state_and_collector_reads_separate() 
         assert "gateway.synthetic_config_change" in collector_b.stdout
         assert "gateway.synthetic_config_change" not in collector_a.stdout
     finally:
-        for project in (project_b, project_a):
-            _compose(project, "down", "--remove-orphans", "--volumes")
+        _teardown_projects((project_b, project_a))

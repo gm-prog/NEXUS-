@@ -28,7 +28,9 @@ ENV_OVERRIDE = "NEXUS_PHASE1A_COMPOSE_PROJECT"
 DIGEST_LENGTH = 12
 _VALID_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 _DRIVE_PREFIX = re.compile(r"^([a-z]):/(.*)$", re.IGNORECASE)
-_GIT_BASH_PREFIX = re.compile(r"^/([a-z])/(.*)$", re.IGNORECASE)
+# Git Bash's /<drive>/... spelling collides with ordinary POSIX roots. Keep the
+# explicitly ambiguous /h/... spelling POSIX; /home/... does not match this form.
+_GIT_BASH_PREFIX = re.compile(r"^/([a-gij-z])/(.*)$", re.IGNORECASE)
 _WSL_PREFIX = re.compile(r"^/mnt/([a-z])/(.*)$", re.IGNORECASE)
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent
@@ -41,12 +43,14 @@ def normalize_path(value: str) -> str:
     share a case-insensitive Windows identity. POSIX paths retain their case.
     """
     normalized = value.replace("\\", "/")
+    wsl = _WSL_PREFIX.match(normalized)
     drive = _DRIVE_PREFIX.match(normalized)
     git_bash = _GIT_BASH_PREFIX.match(normalized)
-    wsl = _WSL_PREFIX.match(normalized)
-    windows = drive or git_bash or wsl
+    windows = drive or wsl
     if windows:
         normalized = f"win:{windows.group(1).lower()}:/{windows.group(2)}".casefold()
+    elif git_bash:
+        normalized = f"win:{git_bash.group(1).lower()}:/{git_bash.group(2)}".casefold()
     elif normalized.startswith("//"):
         normalized = "//" + normalized[2:].rstrip("/")
     return normalized.rstrip("/") or "/"
@@ -59,6 +63,8 @@ def canonical_checkout_path(checkout: str | Path) -> str:
         or _GIT_BASH_PREFIX.match(value.replace("\\", "/"))
         or _WSL_PREFIX.match(value.replace("\\", "/"))
     ):
+        return normalize_path(value)
+    if value.replace("\\", "/").startswith("/"):
         return normalize_path(value)
     return normalize_path(os.path.realpath(Path(checkout).resolve()))
 
