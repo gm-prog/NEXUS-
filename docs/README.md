@@ -50,7 +50,7 @@ These inform this baseline; they are not certifications or claims of conformance
 - [OWASP ASVS 5.0.0](https://asvs.owasp.org/) and [OWASP API Security Top 10](https://owasp.org/www-project-api-security/)
 - [OpenAPI 3.2.1](https://spec.openapis.org/oas/v3.2.1.html)
 - [OpenTelemetry OTLP](https://opentelemetry.io/docs/specs/otlp/)
-- [NIST AI RMF GenAI Profile](https://www.nist.gov/publications/artificial-intelligence-risk-management-framework-generative-artificial-intelligence) and [OWASP LLM Application Top 10 (2026)](https://genai.owasp.org/resource/owasp-genai-llm-top-10-2026/); [OWASP Top 10 for Agentic Applications (2026)](https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/); [OWASP Agent Control Standard](https://genai.owasp.org/resource/agent-control-standard-acs/)
+- [NIST AI RMF GenAI Profile](https://www.nist.gov/publications/artificial-intelligence-risk-management-framework-generative-artificial-intelligence) and [OWASP LLM Application Top 10 (2026)](https://genai.owasp.org/resource/owasp-genai-llm-top-10-2026/); [OWASP Top 10 for Agentic Applications (2026)](https://genai.owasp.org/top-10-for-agentic-applications-2026/); [OWASP Agent Control Standard](https://genai.owasp.org/resource/agent-control-standard-acs/)
 - [W3C WCAG 2.2](https://www.w3.org/TR/WCAG22/)
 - [Google SRE launch checklist](https://sre.google/sre-book/launch-checklist/)
 - [GitHub Copilot custom instructions](https://docs.github.com/en/copilot/concepts/prompting-and-context/custom-instructions)
