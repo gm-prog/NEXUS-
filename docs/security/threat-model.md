@@ -231,8 +231,28 @@ The table is a planning baseline, not a control inventory or compliance attestat
 
 ## Incident Response for Security Events
 
-1. **Detection** — Alert on: validation failures spike, secret scan hits, unauthorized tool calls, tenant cross-access
-2. **Containment** — Revoke compromised credentials, isolate affected tenant/sandbox, disable agent runs
-3. **Investigation** — Use NEXUS itself (dogfood) to trace evidence
-4. **Remediation** — Patch, rotate, deploy via sandboxed workflow
-5. **Postmortem** — Record in HistoricalIncident, update threat model
+### Current repository-level response
+
+1. Preserve relevant GitHub Actions logs and repository/security evidence.
+2. Use a private vulnerability disclosure route only after its availability has
+   been verified; do not publish vulnerability details in a public issue.
+3. Investigate and reproduce the issue with the current repository and local
+   validation procedures.
+4. Remediate through a reviewed pull request and validate the exact commit
+   through CI. There is no configured production deployment or operational
+   incident-management system in the current repository.
+5. Record the findings and corrective documentation in the repository's
+   security materials.
+
+The availability of an external private disclosure route is currently
+unverified; see the repository-owner action in [SECURITY.md](../../SECURITY.md).
+
+### Future operational targets (not implemented)
+
+- Production alerting for validation failures, secret-scan findings, tool misuse,
+  or tenant-isolation events.
+- Tenant-isolation and AI-agent misuse monitoring, plus operational credential
+  revocation and run containment.
+- NEXUS dogfooding for incident investigation.
+- Sandboxed remediation and controlled deployment automation.
+- A durable incident-management and postmortem record system.

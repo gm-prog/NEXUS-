@@ -36,6 +36,7 @@ scripts/phase1a.sh reset
 scripts/phase1a.sh run INC-006
 scripts/phase1a.sh smoke
 scripts/phase1a.sh logs
+# Press Ctrl+C to stop following Collector logs, then run the next command.
 scripts/phase1a.sh down
 ~~~
 
@@ -85,7 +86,7 @@ Human reviews proposal -> sandbox without production credentials
   -> human merges under normal protection rules
 ~~~
 
-Sandbox is Phase 7; remote provider writes are Phase 8 (ADR-0015). Tests passing does not grant write permission. Agents must never merge protected branches.
+The roadmap intends sandboxed remediation for Phase 7 and remote provider writes for Phase 8; ADR-0015 proposing this sequence remains Proposed. Tests passing does not grant write permission. Agents must never merge protected branches.
 
 ## Failure and abstention behavior
 

@@ -56,7 +56,7 @@
 - [x] Deterministic trigger/reset interface with health checks.
 - [x] Bounded deterministic fault-injection harness; the dedicated chaos-tool choice remains open pending workload-based evidence.
 - [x] OpenTelemetry traces, metrics, and logs appropriate to each scenario.
-- [x] Local OTel Collector exporting to stdout/file only (**non-durable proof sink**).
+- [x] Local OTel Collector exporting through the debug exporter to ephemeral stdout only (**non-durable proof sink**).
 - [x] Synthetic deployment/configuration-change observations where fixture records exist.
 - [x] Docker Compose and repeatable demo/test-harness assertions.
 - [x] Fixture-to-demo mapping with preserved roles and limitations in [Testing Strategy](testing-strategy.md).
@@ -69,9 +69,9 @@
 
 ### Phase 1B — Full Phase 1 scenario topology
 
-**Application services (11; required Phase 1B demo components):** `api-gateway`, `checkout-service`, `order-service`, `payment-service`, `user-service`, `auth-service`, `product-service`, `notification-service`, `analytics-service`, `email-service`, and `inventory-service`. Preserve these as distinct application services rather than silently folding one fixture role into another. In particular, `user-service` and `auth-service` remain distinct for database/index-localization evidence; `analytics-service` remains a distinct process for CPU/recursion/thread-dump diagnostics; `notification-service` and `email-service` remain distinct workers; and `inventory-service` remains distinct for Kafka-consumer and timeout-source scenarios. Substitutions require an explicit case-level mapping and must declare any localization/evidence-scoring loss. PostgreSQL, Redis, Kafka, queue backends, OOM/memory limits, and mock PayCo are infrastructure/dependencies, **not application services**.
+**Application services (11; required Phase 1B demo components):** `api-gateway`, `checkout-service`, `order-service`, `payment-service`, `user-service`, `auth-service`, `product-service`, `notification-service`, `analytics-service`, `email-service`, and `inventory-service`. Preserve these as distinct application services rather than silently folding one fixture role into another. In particular, `user-service` and `auth-service` remain distinct for database/index-localization evidence; `analytics-service` remains a distinct process for CPU/recursion/thread-dump diagnostics; `notification-service` and `email-service` remain distinct workers; and `inventory-service` is a distinct process for INC-010's Kafka-consumer scenario. Substitutions require an explicit case-level mapping and must declare any localization/evidence-scoring loss. PostgreSQL, Redis, Kafka, queue backends, OOM/memory limits, and mock PayCo are infrastructure/dependencies, **not application services**.
 
-PostgreSQL, Redis, Kafka, queue backends, OOM/memory limits, and mock PayCo are infrastructure/dependencies, **not application services**. INC-002's inventory timeout source must be represented in the demo mapping, but the fixture gives it no separate `service_id`; do not invent one.
+PostgreSQL, Redis, Kafka, queue backends, OOM/memory limits, and mock PayCo are infrastructure/dependencies, **not application services**. For INC-002, represent the inventory timeout as an external dependency or harness actor; the fixture gives it no separate `service_id`, so do not add an `inventory-service` process or invent a fixture ID for that case.
 
 **Scenario scope:** all ten cases INC-001…INC-010 by the end of Phase 1B.
 
@@ -87,7 +87,7 @@ PostgreSQL, Redis, Kafka, queue backends, OOM/memory limits, and mock PayCo are 
 **Phase 1 overall exit criteria (after 1A and 1B):**
 - [ ] The full topology runs locally and can be reset deterministically.
 - [ ] All ten INC-001…INC-010 scenarios are triggerable and pass mapped signal assertions.
-- [ ] The Collector exports telemetry to the non-durable stdout/file proof sink.
+- [ ] The Collector exports telemetry through the debug exporter to ephemeral stdout only; this remains a non-durable proof sink.
 - [ ] Evidence can be correlated manually for all ten scenarios; no AI investigator is required.
 - [ ] A clean checkout can start the stack with the documented local command.
 - [ ] The ADR-0006 prototype pair and planned measurement battery are complete and documented; results inform, but do not pre-decide, the Phase 2 storage decision.
@@ -97,7 +97,7 @@ PostgreSQL, Redis, Kafka, queue backends, OOM/memory limits, and mock PayCo are 
 
 **Goal:** Operationalize durable telemetry/application-state storage and deterministic evidence correlation after Phase 1B prototypes have been measured.
 
-**Prerequisites:** Phase 1B demo topology and mapped assertions pass. Phase 1A's stdout/file proof sink is non-durable, not an operational store.
+**Prerequisites:** Phase 1B demo topology and mapped assertions pass. Phase 1A's ephemeral debug/stdout proof sink is non-durable, not an operational store.
 
 **Deliverables:**
 - [ ] Operational ingestion pipeline (OTLP → validation → normalization → storage).
@@ -109,7 +109,7 @@ PostgreSQL, Redis, Kafka, queue backends, OOM/memory limits, and mock PayCo are 
 - [ ] Record the final store decision through the ADR update required by accepted ADR-0006.
 
 **Storage sequence required by ADR-0006:**
-- **Phase 1A:** stdout/file proof sink only; non-durable.
+- **Phase 1A:** debug exporter to ephemeral stdout only; non-durable.
 - **Phase 1B:** measurement prototypes—single-node ClickHouse + OTel Collector for telemetry, and single-node PostgreSQL + SQLAlchemy/Alembic for application state. Exercise ADR-0006's measurement battery. These are prototypes, not final production commitments.
 - **Phase 2:** operationalize the selected ingestion/storage/query/correlation path after reviewing measurements and updating the ADR.
 

@@ -20,17 +20,17 @@ This decomposes the roadmap's full eleven-application-service topology and ten-s
 
 | ID | Work | Dependencies | Acceptance evidence |
 |---|---|---|---|
-| P1B-001 | Freeze service/scenario/evidence matrix for INC-001…010 | PRD, roadmap, fixture review | Roles, dependencies, triggers, signal classes, assumptions, reset and negative assertions per case |
+| P1B-001 | Freeze service/scenario/evidence matrix and initial relational contract for INC-001…010 | PRD, roadmap, fixture review | Roles, dependencies, triggers, signal classes, assumptions, reset and negative assertions per case; define and review the initial relational contract needed by P1B-011 |
 | P1B-002 | Reusable health/trigger/reset/smoke contracts | P1B-001 | Contract tests, deterministic reset, repeatability, project isolation, bounded cleanup |
-| P1B-003 | Add inventory-service and INC-002 timeout/pool-exhaustion behavior | P1B-001/002 | Distinct inventory process, order impact, correct timeout source, pool evidence; do not invent a fixture service ID |
+| P1B-003 | Add INC-002 timeout/pool-exhaustion behavior | P1B-001/002 | Inventory timeout represented as an external dependency or harness actor, order impact, correct timeout source and pool evidence; do not invent an inventory application process or fixture service ID |
 | P1B-004 | Add distinct user-service/auth-service and INC-003 index-drop scenario | P1B-001/002 | Two processes, DB/index/query evidence, correct roles |
 | P1B-005 | Add product-service and INC-004 Redis/cache-storm scenario | P1B-001/002 | Distinct process, Redis outage/failover evidence, external/system trigger preserved |
 | P1B-006 | Add notification-service and INC-007 memory/OOM behavior | P1B-001/002 | Distinct worker, bounded pressure, OOM/restart evidence, safe cleanup |
 | P1B-007 | Add analytics-service and INC-008 CPU/recursion diagnostics | P1B-001/002 | Distinct process, bounded stress, attributable diagnostic evidence |
 | P1B-008 | Add email-service and INC-009 queue backlog | P1B-001/002 | Separate worker from notification-service, queue depth/backlog/stuck-job evidence |
-| P1B-009 | Complete inventory-service/Kafka consumer and INC-010 poison message | P1B-003/002 | Consumer crash/lag/message evidence; do not invent producer role; deterministic cleanup |
+| P1B-009 | Complete inventory-service/Kafka consumer and INC-010 poison message | P1B-002 | Consumer crash/lag/message evidence; do not invent producer role; deterministic cleanup |
 | P1B-010 | ClickHouse telemetry measurement prototype | P1B-001 and representative generation | ADR-0006 telemetry battery, raw results, commands and load profile |
-| P1B-011 | PostgreSQL application-state measurement prototype | P1B-001 and initial relational contract | ADR-0006 transaction/query/JSON battery and SQLAlchemy/Alembic migration evidence |
+| P1B-011 | PostgreSQL application-state measurement prototype | P1B-001 (including its defined and reviewed initial relational contract) | ADR-0006 transaction/query/JSON battery and SQLAlchemy/Alembic migration evidence |
 | P1B-012 | Cross-scenario integration and clean-checkout smoke | P1B-003…011 | All ten cases pass mapped assertions, no cross-project leakage, scoped resource cleanup |
 | P1B-013 | Publish Phase 1B evidence and ADR-0006 recommendation | P1B-010…012 | Exact SHA, tests, runtime results, measurements, limitations and reversible decision rationale |
 

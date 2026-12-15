@@ -203,8 +203,8 @@ Human-Reviewed Remediation Proposal → Sandbox Validation → PR
 
 ## Open Questions
 
-1. Telemetry storage technology (ClickHouse vs TimescaleDB vs object store) — Phase 1 measurement required
-2. Application state DB (PostgreSQL vs SQLite for embedded) — Phase 1 prototype
+1. Telemetry storage technology (ClickHouse vs TimescaleDB vs object store) — Phase 1B measurement required
+2. Application state DB (PostgreSQL vs SQLite for embedded) — Phase 1B prototype
 3. Model provider abstraction — Phase 4
 4. Sandbox isolation mechanism (gVisor, Firecracker, container) — Phase 7
 5. Multi-tenancy model — post-Phase 3

@@ -12,7 +12,7 @@ This document prevents agents and contributors from inventing stack decisions. A
 2. Prefer modular monolith until measurements justify independent services (ADR-0003).
 3. Perform deterministic validation, retrieval, correlation, and arithmetic outside model reasoning.
 4. Require source-linked, time-bounded, provenance-aware evidence.
-5. Investigation is read-only; sandbox remediation and remote provider writes are separately gated (ADR-0004, ADR-0015).
+5. Investigation is read-only under accepted ADR-0004. The roadmap intends separate Phase 7 sandbox remediation and Phase 8 remote provider writes; ADR-0015 proposing this sequencing remains Proposed and is not an accepted architecture decision.
 6. Add infrastructure only for an explicit scenario, measurement, or operational requirement.
 7. Preserve fixture IDs, causal roles, temporal facts, and evaluator-only boundaries.
 
@@ -23,7 +23,7 @@ This document prevents agents and contributors from inventing stack decisions. A
 | Language | Python >=3.11; CI on 3.11 and 3.12 | root pyproject.toml, CI |
 | Dependency tool | uv exactly 0.13.0; separate root and Phase 1A locks | pyproject.toml, uv.lock, apps/phase1a/uv.lock |
 | Root package | nexus-benchmarks: JSON Schema fixture validator and CLI | src/nexus_benchmarks |
-| Root dependencies | jsonschema, referencing, PyYAML, Click, locked closure | root pyproject.toml and uv.lock |
+| Root direct runtime dependencies | jsonschema, referencing, PyYAML, Click, rfc3339-validator, rpds-py; locked closure is maintained separately | root pyproject.toml and uv.lock |
 | Quality | Ruff format/lint, pytest, benchmark validation, wheel smoke | .github/workflows/ci.yml |
 | Phase 1A app | Separate FastAPI/Uvicorn, HTTPX and OpenTelemetry project | apps/phase1a/pyproject.toml |
 | Demo runtime | Compose: gateway, checkout, order, payment, PayCo mock, Collector | apps/phase1a/compose.yaml |

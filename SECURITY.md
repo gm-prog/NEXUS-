@@ -6,13 +6,9 @@ NEXUS is pre-alpha. Phase 0 benchmark tooling and the Phase 1A local synthetic d
 
 ## Reporting a Vulnerability
 
-Use the repository's [GitHub Security Advisory workflow](https://github.com/gm-prog/NEXUS-/security/advisories/new)
-for private vulnerability handling. **No verified public security email address
-is configured**, so none is advertised here. Do not file public issues
-containing vulnerability details.
+Submit vulnerabilities privately using GitHub's **Report a vulnerability** button on the [NEXUS Security Advisories page](https://github.com/gm-prog/NEXUS-/security/advisories). Private vulnerability reporting is enabled for this repository (confirmed by the repository owner on 2026-12-16). The button opens GitHub's structured private reporting form. Do not use the maintainer-only draft advisory creation interface, and do not file public issues containing vulnerability details.
 
-**Reporting availability snapshot (2026-10-10):** GitHub's private-vulnerability-reporting endpoint reported `enabled: false` at that time. This is historical, not a current settings assertion; verify the repository's current Security Advisories configuration before relying on the reporting path. Do not publish vulnerability details in public issues. No repository settings were changed as part of this documentation update.
-
+**Maintainer notifications:** GitHub notifies repository administrators and security managers about new private reports when they watch the repository for all activity or subscribe to Security alerts, and repository notifications are enabled. Maintainers responsible for security intake must verify their watch and notification preferences.
 ## Threat Model & Permission Boundaries
 
 See:
