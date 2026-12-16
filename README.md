@@ -6,7 +6,7 @@
 
 NEXUS is an AI-native engineering investigation platform designed to correlate runtime telemetry, service dependencies, source-code changes, and deployment history to produce evidence-backed incident investigations.
 
-**The implemented repository scope is Phase 0 plus the local Phase 1A deterministic demo.** Phase 0 provides the foundation, benchmark schemas, 22 incident fixtures, validation CLI, tests and CI. Phase 1A adds a separately locked, synthetic local demo for INC-001, INC-005 and INC-006; it is not telemetry ingestion or a production platform. Phase 1B and later work remain planned; no AI investigator, UI, database, durable telemetry store, or remediation system is implemented.
+**The implemented repository scope is Phase 0, the local Phase 1A deterministic demo, and one Phase 1B INC-002 scenario slice.** Phase 0 provides the foundation, benchmark schemas, 22 incident fixtures, validation CLI, tests and CI. Phase 1A adds a separately locked, synthetic local demo for INC-001, INC-005 and INC-006; P1B-003 adds scenario-scoped PostgreSQL infrastructure for order-service pool exhaustion. Phase 1 and Phase 1B remain partial and in progress. This is not the complete eleven-service topology, a production database design, telemetry ingestion, or a production platform; no AI investigator, UI, durable telemetry store, or remediation system is implemented.
 
 ## Problem & Intended Workflow
 

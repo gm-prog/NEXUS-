@@ -35,6 +35,7 @@ EXPECTED_SIGNAL_SERVICES: Mapping[str, frozenset[str]] = {
         "order-service",
         "payment-service",
         "payco-mock",
+        "inventory-timeout-actor",
     }),
     "metrics": frozenset({
         "api-gateway",
@@ -42,9 +43,16 @@ EXPECTED_SIGNAL_SERVICES: Mapping[str, frozenset[str]] = {
         "order-service",
         "payment-service",
         "payco-mock",
+        "inventory-timeout-actor",
     }),
-    # order-service intentionally emits no business log during these scenarios.
-    "logs": frozenset({"api-gateway", "checkout-service", "payment-service", "payco-mock"}),
+    "logs": frozenset({
+        "api-gateway",
+        "checkout-service",
+        "order-service",
+        "payment-service",
+        "payco-mock",
+        "inventory-timeout-actor",
+    }),
 }
 
 

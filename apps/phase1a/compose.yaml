@@ -1,6 +1,48 @@
 name: nexus-phase1a
 
 services:
+  order-postgres:
+    image: postgres:18.7-alpine3.25
+    environment:
+      POSTGRES_DB: orders
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: local-demo-admin-only
+    volumes:
+      - order-postgres-data:/var/lib/postgresql
+      - ./postgres-init:/docker-entrypoint-initdb.d:ro
+    networks: [phase1a]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d orders"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+      start_period: 5s
+
+  inventory-timeout-actor:
+    build:
+      context: ../..
+      dockerfile: apps/phase1a/Dockerfile
+    image: nexus-phase1a-app:0.1.0
+    command: ["python", "-m", "phase1a_demo.server"]
+    environment:
+      NEXUS_SERVICE_NAME: inventory-timeout-actor
+      NEXUS_DEMO_MODE: "true"
+      NEXUS_DEMO_TOKEN: local-demo-only
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+    networks: [phase1a]
+    depends_on:
+      otel-collector:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=1)"]
+      interval: 5s
+      timeout: 2s
+      retries: 20
+      start_period: 5s
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+
   otel-collector:
     image: otel/opentelemetry-collector-contrib:0.162.0
     command: ["--config=/etc/otelcol-contrib/config.yaml"]
@@ -49,9 +91,15 @@ services:
       NEXUS_SERVICE_NAME: order-service
       NEXUS_DEMO_MODE: "true"
       NEXUS_DEMO_TOKEN: local-demo-only
+      ORDER_DATABASE_DSN: postgresql://nexus_order:local-demo-app-only@order-postgres:5432/orders
+      INVENTORY_ACTOR_URL: http://inventory-timeout-actor:8000
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
     networks: [phase1a]
     depends_on:
+      order-postgres:
+        condition: service_healthy
+      inventory-timeout-actor:
+        condition: service_healthy
       otel-collector:
         condition: service_healthy
     healthcheck: *app_health
@@ -142,3 +190,6 @@ services:
 networks:
   phase1a:
     driver: bridge
+
+volumes:
+  order-postgres-data:

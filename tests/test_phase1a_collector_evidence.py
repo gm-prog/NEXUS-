@@ -173,7 +173,12 @@ def test_missing_log_signal_fails() -> None:
 
 def test_captured_singular_resourcelog_transcript_attributes_log_services() -> None:
     found = parse_collector_evidence(REAL_COLLECTOR_LOG_TRANSCRIPT, since=REAL_SINCE)
-    assert found["logs"] == set(EXPECTED_SIGNAL_SERVICES["logs"])
+    assert found["logs"] == {
+        "api-gateway",
+        "checkout-service",
+        "payment-service",
+        "payco-mock",
+    }
     assert "order-service" not in found["logs"]
     # The log blocks must not leak evidence into other signals.
     assert found["traces"] == set()
@@ -219,7 +224,9 @@ def test_multiple_log_resource_blocks_keep_service_attribution() -> None:
     ])
     found = parse_collector_evidence(output, since=SINCE)
     assert found["logs"] == {"checkout-service", "payment-service"}
-    assert missing_signal_services(found)["logs"] == ["api-gateway", "payco-mock"]
+    assert missing_signal_services(found)["logs"] == sorted(
+        EXPECTED_SIGNAL_SERVICES["logs"] - found["logs"]
+    )
 
 
 def test_log_record_without_service_identity_is_not_attributed_to_previous_service() -> None:

@@ -9,11 +9,13 @@ dependencies = [
     "opentelemetry-api==1.38.0",
     "opentelemetry-exporter-otlp-proto-grpc==1.38.0",
     "opentelemetry-sdk==1.38.0",
+    "psycopg[binary,pool]==3.3.6",
     "uvicorn==0.38.0",
 ]
 
 [dependency-groups]
 dev = [
+    "hatchling==1.27.0",
     "pytest==8.4.2",
 ]
 
