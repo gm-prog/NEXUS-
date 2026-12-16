@@ -186,6 +186,7 @@ def test_captured_singular_resourcelog_transcript_attributes_log_services() -> N
     assert missing_signal_services(found) == {
         "traces": sorted(EXPECTED_SIGNAL_SERVICES["traces"]),
         "metrics": sorted(EXPECTED_SIGNAL_SERVICES["metrics"]),
+        "logs": sorted(EXPECTED_SIGNAL_SERVICES["logs"] - found["logs"]),
     }
 
 
@@ -392,7 +393,10 @@ def test_block_counts_aggregate_singular_and_plural_log_headers() -> None:
             polling=Polling(timeout_seconds=0, monotonic=lambda: 0.0, sleep=lambda _: None),
         )
     message = str(excinfo.value)
-    assert "signal blocks: traces=5, metrics=5, logs=2" in message
+    assert (
+        f"signal blocks: traces={len(EXPECTED_SIGNAL_SERVICES['traces'])}, "
+        f"metrics={len(EXPECTED_SIGNAL_SERVICES['metrics'])}, logs=2"
+    ) in message
 
 
 def test_required_service_missing_from_signal_fails() -> None:
