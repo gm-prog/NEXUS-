@@ -5,7 +5,7 @@
 ## Source and fixture boundary
 
 - Base: `3fe55ad74f321bd70b01217d9b62133f3c7201d7` (`origin/master`, merged P1B-002).
-- Tested implementation head: `3756d31b5afcfeb57ac3e847125db82ad5bb6525`.
+- Implementation SHA tested by hosted CI (run 49735875096): `630658b5e359ca18f5dc99149c0901b5d0a54928`. That commit was the PR head when the run executed and adds the verification-record update to this file on top of `3756d31b5afcfeb57ac3e847125db82ad5bb6525` (`test: update Collector expectations for INC-002`). It is not the PR head after the later documentation-only correction that records this evidence.
 - Case and environment: `INC-002`, `env-prod-us-east-1`.
 - The only affected fixture application service is `svc-003-order` / `order-service`. PostgreSQL is infrastructure. `inventory-service` is only a named downstream dependency; the timeout actor has no fixture service ID and is not an application inventory service.
 - Synthetic change observation: `chg-001-deploy-order-v142`, commit `ghi789jkl012`, deployment `deploy-790`, version `1.4.2`, `svc-003-order`, `ci-bot`, at the fixture's `2024-01-16T14:00:00Z` and `2024-01-15T10:00:00Z` timestamps.
@@ -25,29 +25,47 @@
 
 ## Verification record
 
-| Check | Result |
+### Hosted CI evidence — implementation SHA `630658b5e359ca18f5dc99149c0901b5d0a54928`
+
+Hosted GitHub Actions [CI run 49735875096](https://github.com/gm-prog/NEXUS-/actions/runs/49735875096) validated implementation SHA `630658b5e359ca18f5dc99149c0901b5d0a54928` and completed with conclusion `success`. That SHA was the PR head when the run executed; it is not the PR head after the later documentation-only correction that records this evidence, and the run does not validate that later documentation commit.
+
+| Evidence | Hosted result |
 |---|---|
-| Repository/worktree preflight | PASS: launch checkout clean and left untouched; target branch/path absent; fetched `origin/master` contains P1B-002 anchor and equals the base above; isolated worktree starts clean at that SHA. |
-| Psycopg lock resolution | PASS: `python -m uv lock --project apps/phase1a` resolved the pinned package set without changing the lock cutoff. |
-| Phase 1A lock check and locked sync | PASS: `python -m uv lock --project apps/phase1a --check`; `python -m uv sync --project apps/phase1a --locked --group dev` installed 38 locked packages and built the local editable app. |
-| Focused INC-002 unit behavior | PASS when directly invoked: actor mode, controlled 20/20 leak, bounded 21st failure, connection return on database/dependency errors and cancellation, partial reset/retry, pool metrics and safe log provenance. |
-| Full Phase 1A app suite | 20 tests reached the all-passing progress marker; the Windows runner process remained alive after test completion, so no final pytest exit status was captured. |
-| Full root pytest | 447 collected; execution reached 100% with failures and skips, but the Windows runner process remained alive before the final summary. Exact pass/fail counts are unavailable from this run. This is not recorded as a pass. |
-| Ruff | PASS: exact-head Python 3.11 and 3.12 CI jobs. |
-| Compose config | PASS: local validation and both exact-head CI jobs. |
-| Docker Compose smoke and two-project isolation | BLOCKED: Docker Desktop client is installed, but its Linux engine named pipe is unavailable (`docker info` cannot connect). No runtime integration result is claimed. |
-| Benchmark CLI, wheel smoke | PASS: all 22 benchmark cases validate; hosted wheel smoke passes. |
-| Exact-head hosted CI | PASS: [run 49735275177](https://github.com/gm-prog/NEXUS-/actions/runs/49735275177), head `3756d31b5afcfeb57ac3e847125db82ad5bb6525`; Python 3.11, Python 3.12 (including Compose integration), and wheel smoke all succeeded. |
-| Push and Draft PR | PASS: branch pushed; [Draft PR #8](https://github.com/gm-prog/NEXUS-/pull/8). |
+| Implementation SHA | `630658b5e359ca18f5dc99149c0901b5d0a54928` |
+| CI run | [49735875096](https://github.com/gm-prog/NEXUS-/actions/runs/49735875096) — completed, `success` |
+| Root pytest (Python 3.11) | PASS: 448 passed |
+| Root pytest (Python 3.12) | PASS: 448 passed |
+| Phase 1A application tests (Python 3.11) | PASS: 20 passed |
+| Phase 1A application tests (Python 3.12) | PASS: 20 passed |
+| Ruff formatting and lint | PASS in both matrix jobs (`ruff format --check .`, `ruff check .`) |
+| Benchmark validation | PASS: All 22 cases valid; required composition, execution policy, temporal integrity, and agent-view separation checks passed |
+| Python 3.12 Compose configuration validation | PASS (`scripts/phase1a.sh validate`) |
+| Python 3.12 Compose integration | PASS: `scripts/phase1a.sh smoke` passed both passes over synthetic scenarios |
+| Two-Compose-project isolation test | PASS: `tests/test_phase1a_docker_isolation.py::test_two_compose_projects_keep_gateway_state_and_collector_reads_separate` ran in the hosted root pytest jobs (the 448-passed summaries contain no skips) |
+| INC-002 smoke and cleanup | PASS: smoke reported `PASS INC-002 bounded pool leak, exhaustion, and deterministic reset`; the `Always clean up Phase 1A Compose stack` step (`scripts/phase1a.sh down`) succeeded |
+| Wheel smoke | PASS: wheel smoke job succeeded and reported `Wheel smoke test PASSED` |
+| Python 3.11 Compose-specific steps | SKIPPED by workflow design: `if: matrix.python-version == '3.12'` applies to `Verify Compose integration environment`, `Run Phase 1A Compose integration smoke`, and `Always clean up Phase 1A Compose stack`. No Python 3.11 Compose validation is claimed. |
+
+The INC-002 observations exercised by the smoke run are synthetic scenario telemetry emitted by the local demo stack; they are not production telemetry.
+
+### Local Windows verification (limited; environment-specific)
+
+The following local Windows evidence was collected for this slice on 2026-12-16. It is subordinate to the hosted CI evidence above and does not claim results for steps the local environment could not execute.
+
+| Check | Local Windows result |
+|---|---|
+| Repository/worktree preflight | PASS: launch checkout clean and left untouched; fetched `origin/master` equals the base above; isolated worktree started clean. |
+| Psycopg lock resolution and locked sync | PASS: `uv lock --project apps/phase1a` resolved the pinned package set without changing the lock cutoff; `uv lock --project apps/phase1a --check` and locked dev sync passed; isolated app wheel build passed. |
+| Ruff formatting, lint, benchmark CLI, diff check, Compose config | PASS: Ruff format/lint, `git diff --check`, Compose config validation, and benchmark CLI help/list/validate (all 22 cases valid) passed. |
+| Focused INC-002 unit behavior | PASS when directly invoked: actor mode, controlled 20/20 leak, bounded 21st failure, connection return on database/dependency errors and cancellation, partial reset/retry, pool metrics, and safe log provenance. |
+| Full Phase 1A application suite (local Windows) | The Windows pytest process reached the 20-test passing progress marker but did not return a final exit status. Superseded by hosted CI: 20 passed on both Python 3.11 and Python 3.12. |
+| Full root pytest (local Windows) | The earlier local Windows run collected 447 tests and reached 100% progress with failures/skips, but the runner process did not return a final summary. That 447-test local collection is superseded by hosted CI: 448 passed on both Python 3.11 and Python 3.12. |
+| Local Windows Compose smoke, two-project isolation, and root wheel smoke | NOT RUN locally: Docker Desktop's Linux engine named pipe was unavailable, and WSL Bash returned `Bash/Service/CreateInstance/E_ACCESSDENIED` for the root wheel smoke. No local Compose or wheel-smoke pass is claimed; these gaps are covered by the hosted CI results above. |
+
+### Historical CI runs
+
+- The first Draft PR workflow run, [49734718324](https://github.com/gm-prog/NEXUS-/actions/runs/49734718324), tested `81f67779b2a09f1a47ab2bb4ee5ea3f6ca884fec` and failed on two stale Collector assertions; those assertions were corrected in `3756d31b5afcfeb57ac3e847125db82ad5bb6525`.
+- Run [49735275177](https://github.com/gm-prog/NEXUS-/actions/runs/49735275177) validated `3756d31b5afcfeb57ac3e847125db82ad5bb6525` and succeeded. It is superseded as the latest verification evidence by run 49735875096 above.
+- Run [49735875096](https://github.com/gm-prog/NEXUS-/actions/runs/49735875096) validated `630658b5e359ca18f5dc99149c0901b5d0a54928` and succeeded; it is the hosted evidence recorded in this document.
 
 The separate P1B-002 P3 KeyboardInterrupt smoke-cleanup follow-up remains outside this scenario slice. ADR-0006 remains unchanged: this scenario's isolated PostgreSQL is harness infrastructure and makes no durable telemetry or production application-state store decision.
-
-### Verification update — 2026-12-16
-
-- App lock now also includes the exact `hatchling==1.27.0` build backend already required by `pyproject.toml`; `uv lock --check`, locked app sync, and isolated `uv build --wheel` passed. The lock cutoff remains unchanged.
-- Repository Ruff format check, Ruff lint, `git diff --check`, Compose config validation, and benchmark help/list/validate passed; all 22 cases validate.
-- Four focused INC-002 unit test functions passed when invoked directly. The full app pytest run reached 20/20 passing progress markers, but the Windows pytest process did not return an exit status. The root run collected 447 tests and reached 100% with failures/skips, then likewise failed to return a summary; it is not counted as a pass.
-- Compose smoke and two-project runtime isolation are blocked because Docker Desktop's Linux engine named pipe is unavailable. Root wheel smoke could not start because WSL Bash returned `Bash/Service/CreateInstance/E_ACCESSDENIED`.
-- Exact-head hosted CI run 49735275177 passed for Python 3.11, Python 3.12 (including Compose integration), and wheel smoke. It tested `3756d31b5afcfeb57ac3e847125db82ad5bb6525`, the current Draft PR head.
-
-The first Draft PR workflow run, [49734718324](https://github.com/gm-prog/NEXUS-/actions/runs/49734718324), tested `81f67779b2a09f1a47ab2bb4ee5ea3f6ca884fec`. It exposed two stale Collector assertions; these were corrected. The subsequent exact-head workflow run listed above passed all jobs.
