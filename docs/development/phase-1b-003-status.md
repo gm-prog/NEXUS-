@@ -5,7 +5,7 @@
 ## Source and fixture boundary
 
 - Base: `3fe55ad74f321bd70b01217d9b62133f3c7201d7` (`origin/master`, merged P1B-002).
-- Implementation SHA tested by hosted CI (run 49735875096): `630658b5e359ca18f5dc99149c0901b5d0a54928`. That commit was the PR head when the run executed and adds the verification-record update to this file on top of `3756d31b5afcfeb57ac3e847125db82ad5bb6525` (`test: update Collector expectations for INC-002`). It is not the PR head after the later documentation-only correction that records this evidence.
+- Original implementation SHA tested by hosted CI (run 49735875096): `630658b5e359ca18f5dc99149c0901b5d0a54928`. That commit was the PR head when the run executed and adds the verification-record update to this file on top of `3756d31b5afcfeb57ac3e847125db82ad5bb6525` (`test: update Collector expectations for INC-002`). That run did not validate the subsequent documentation update `1ed296187eeb684a7d997d1b89f4fa254f8ee9e7` (run 49737975666) or the later runtime remediation `827e4a6095c9c47db6ab52a57600f87085c9e6a4` (run 49746089574).
 - Case and environment: `INC-002`, `env-prod-us-east-1`.
 - The only affected fixture application service is `svc-003-order` / `order-service`. PostgreSQL is infrastructure. `inventory-service` is only a named downstream dependency; the timeout actor has no fixture service ID and is not an application inventory service.
 - Synthetic change observation: `chg-001-deploy-order-v142`, commit `ghi789jkl012`, deployment `deploy-790`, version `1.4.2`, `svc-003-order`, `ci-bot`, at the fixture's `2024-01-16T14:00:00Z` and `2024-01-15T10:00:00Z` timestamps.
@@ -25,9 +25,9 @@
 
 ## Verification record
 
-### Hosted CI evidence — implementation SHA `630658b5e359ca18f5dc99149c0901b5d0a54928`
+### Hosted CI evidence — original implementation SHA `630658b5e359ca18f5dc99149c0901b5d0a54928`
 
-Hosted GitHub Actions [CI run 49735875096](https://github.com/gm-prog/NEXUS-/actions/runs/49735875096) validated implementation SHA `630658b5e359ca18f5dc99149c0901b5d0a54928` and completed with conclusion `success`. That SHA was the PR head when the run executed; it is not the PR head after the later documentation-only correction that records this evidence, and the run does not validate that later documentation commit.
+Hosted GitHub Actions [CI run 49735875096](https://github.com/gm-prog/NEXUS-/actions/runs/49735875096) validated the original implementation SHA `630658b5e359ca18f5dc99149c0901b5d0a54928` and completed with conclusion `success`. That SHA was the PR head when the run executed; the run did not validate the subsequent documentation update `1ed296187eeb684a7d997d1b89f4fa254f8ee9e7` or the later runtime remediation `827e4a6095c9c47db6ab52a57600f87085c9e6a4`.
 
 | Evidence | Hosted result |
 |---|---|
@@ -48,9 +48,43 @@ Hosted GitHub Actions [CI run 49735875096](https://github.com/gm-prog/NEXUS-/act
 
 The INC-002 observations exercised by the smoke run are synthetic scenario telemetry emitted by the local demo stack; they are not production telemetry.
 
-### Local Windows verification (limited; environment-specific)
+### Hosted CI evidence — subsequent documentation update SHA `1ed296187eeb684a7d997d1b89f4fa254f8ee9e7`
 
-The following local Windows evidence was collected for this slice on 2026-12-16. It is subordinate to the hosted CI evidence above and does not claim results for steps the local environment could not execute.
+Hosted GitHub Actions [CI run 49737975666](https://github.com/gm-prog/NEXUS-/actions/runs/49737975666) validated documentation-only SHA `1ed296187eeb684a7d997d1b89f4fa254f8ee9e7` and completed with conclusion `success`. That documentation update did not change runtime code or tests and did not validate the later runtime remediation `827e4a6095c9c47db6ab52a57600f87085c9e6a4`.
+
+### Remediation verification — 2026-12-16 — runtime remediation SHA `827e4a6095c9c47db6ab52a57600f87085c9e6a4`
+
+- **Remediation commit:** `827e4a6095c9c47db6ab52a57600f87085c9e6a4`
+- **Commit message:** `fix: correct INC-002 failure evidence and reset races`
+- **Hosted CI:** [CI run 49746089574](https://github.com/gm-prog/NEXUS-/actions/runs/49746089574) completed with conclusion `success` at the exact remediation SHA `827e4a6095c9c47db6ab52a57600f87085c9e6a4`.
+
+| Check | Result |
+|---|---|
+| Root pytest, Python 3.11 | 448 passed |
+| Root pytest, Python 3.12 | 448 passed |
+| Phase 1A application tests, Python 3.11 | 23 passed |
+| Phase 1A application tests, Python 3.12 | 23 passed |
+| Ruff format and lint | Passed in both matrix jobs |
+| Benchmark validation | All 22 cases valid; required checks passed |
+| Python 3.12 Compose configuration | Passed |
+| Python 3.12 Compose smoke | Passed |
+| INC-002 bounded leak/exhaustion/reset smoke | Passed |
+| Six-service Collector receipt | Passed, including `order-service` and `inventory-timeout-actor` |
+| Compose cleanup | Passed |
+| Wheel smoke | Passed |
+| Python 3.11 Compose-specific steps | Skipped by workflow design |
+
+The remediation and its verification establish:
+
+- **F1:** Only `psycopg_pool.PoolTimeout` is classified as pool exhaustion. Non-exhaustion acquisition errors produce generic failure logging without false exhaustion evidence.
+- **F3:** Retention is disabled before reset's first await, and deterministic gated concurrency regression coverage verifies that an in-flight timeout is not retained after reset.
+- The remediation added regression tests for genuine pool timeout, non-timeout acquisition failures and concurrent reset.
+- Hosted CI run `49746089574` is the authoritative hosted verification for these fixes. It tested code/test SHA `827e4a6095c9c47db6ab52a57600f87085c9e6a4`, not any later documentation commit.
+- This verification record is being updated by a later documentation-only commit. When that commit is pushed, the PR head changes again and a new CI run must validate the new head; run `49746089574` does not validate that later commit.
+
+### Local Windows verification for the original implementation (limited; environment-specific)
+
+The following local Windows evidence was collected for the original implementation on 2026-12-16. It is subordinate to the original-implementation hosted CI evidence above and does not claim results for steps the local environment could not execute.
 
 | Check | Local Windows result |
 |---|---|
@@ -62,10 +96,28 @@ The following local Windows evidence was collected for this slice on 2026-12-16.
 | Full root pytest (local Windows) | The earlier local Windows run collected 447 tests and reached 100% progress with failures/skips, but the runner process did not return a final summary. That 447-test local collection is superseded by hosted CI: 448 passed on both Python 3.11 and Python 3.12. |
 | Local Windows Compose smoke, two-project isolation, and root wheel smoke | NOT RUN locally: Docker Desktop's Linux engine named pipe was unavailable, and WSL Bash returned `Bash/Service/CreateInstance/E_ACCESSDENIED` for the root wheel smoke. No local Compose or wheel-smoke pass is claimed; these gaps are covered by the hosted CI results above. |
 
+### Local remediation verification (limited; environment-specific)
+
+The following local Windows remediation evidence is separate from the hosted CI evidence above; hosted CI run `49746089574` remains the authoritative remediation verification.
+
+| Check | Local remediation result |
+|---|---|
+| Focused INC-002 tests | 7 passed |
+| Full Phase 1A application tests | 23 passed |
+| Phase 1A smoke/collector unit tests | 39 passed |
+| Ruff format and lint | Passed |
+| Benchmark validation | Passed |
+| Compose config validation | Passed |
+| `git diff --check` | Passed |
+| Local full-repository pytest | NOT GREEN: local tooling/environment prerequisites (`uv`, installed CLI and shell wrapper compatibility) were unavailable. No local full-repository pass is claimed. |
+| Local Compose runtime smoke | NOT RUN: local Docker daemon was unavailable. No local Compose runtime smoke pass is claimed. |
+
 ### Historical CI runs
 
 - The first Draft PR workflow run, [49734718324](https://github.com/gm-prog/NEXUS-/actions/runs/49734718324), tested `81f67779b2a09f1a47ab2bb4ee5ea3f6ca884fec` and failed on two stale Collector assertions; those assertions were corrected in `3756d31b5afcfeb57ac3e847125db82ad5bb6525`.
-- Run [49735275177](https://github.com/gm-prog/NEXUS-/actions/runs/49735275177) validated `3756d31b5afcfeb57ac3e847125db82ad5bb6525` and succeeded. It is superseded as the latest verification evidence by run 49735875096 above.
-- Run [49735875096](https://github.com/gm-prog/NEXUS-/actions/runs/49735875096) validated `630658b5e359ca18f5dc99149c0901b5d0a54928` and succeeded; it is the hosted evidence recorded in this document.
+- Run [49735275177](https://github.com/gm-prog/NEXUS-/actions/runs/49735275177) validated `3756d31b5afcfeb57ac3e847125db82ad5bb6525` and succeeded. It is historical evidence for that SHA and did not validate later commits.
+- Run [49735875096](https://github.com/gm-prog/NEXUS-/actions/runs/49735875096) validated the original implementation `630658b5e359ca18f5dc99149c0901b5d0a54928` and succeeded; it did not validate the later documentation update or runtime remediation.
+- Run [49737975666](https://github.com/gm-prog/NEXUS-/actions/runs/49737975666) validated documentation-only SHA `1ed296187eeb684a7d997d1b89f4fa254f8ee9e7` and succeeded; it did not validate the later remediation commit.
+- Run [49746089574](https://github.com/gm-prog/NEXUS-/actions/runs/49746089574) validated runtime remediation SHA `827e4a6095c9c47db6ab52a57600f87085c9e6a4` and succeeded; it is the latest remediation verification and does not validate any later documentation commit.
 
 The separate P1B-002 P3 KeyboardInterrupt smoke-cleanup follow-up remains outside this scenario slice. ADR-0006 remains unchanged: this scenario's isolated PostgreSQL is harness infrastructure and makes no durable telemetry or production application-state store decision.
