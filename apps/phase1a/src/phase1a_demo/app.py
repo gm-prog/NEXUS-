@@ -18,7 +18,7 @@ from opentelemetry.propagate import extract, inject
 from opentelemetry.sdk._logs.export import LogExporter
 from opentelemetry.sdk.metrics.export import MetricReader
 from opentelemetry.trace import SpanKind, Status, StatusCode
-from psycopg_pool import AsyncConnectionPool
+from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
 from phase1a_demo.telemetry import (
     Telemetry,
@@ -506,6 +506,7 @@ def create_app(
             if not authorized(authorization):
                 return JSONResponse({"error": "demo_control_not_authorized"}, status_code=403)
             if payload.get("case_id") is None:
+                app.state.inc002_enabled = False
                 failures = 0
                 for conn in list(app.state.leaked_connections):
                     try:
@@ -514,7 +515,6 @@ def create_app(
                     except Exception:  # noqa: BLE001 - report partial recovery and keep retryable state
                         failures += 1
                 healthy = failures == 0 and await order_pool_healthy()
-                app.state.inc002_enabled = False
                 return JSONResponse(
                     {"reset": healthy, "leaked": len(app.state.leaked_connections)},
                     status_code=200 if healthy else 503,
@@ -546,7 +546,7 @@ def create_app(
                 return JSONResponse({"error": "order_unavailable"}, status_code=503)
             try:
                 conn = await app.state.pool.getconn(timeout=0.15)
-            except Exception:  # noqa: BLE001 - acquisition failures map to controlled 503
+            except PoolTimeout:
                 app.state.order_pool_counters["exhausted"] += 1
                 app.state.telemetry.log(
                     logging.ERROR,
@@ -559,6 +559,11 @@ def create_app(
                     fixture_event_time="2024-01-16T14:35:00Z",
                     fixture_collection_time="2024-01-16T14:45:00Z",
                     provenance="synthetic_fixture_compatible_observation_not_hikaricp_runtime_log",
+                )
+                return JSONResponse({"error": "order_unavailable"}, status_code=503)
+            except Exception:  # noqa: BLE001 - non-exhaustion acquisition failures stay generic and safe
+                app.state.telemetry.log(
+                    logging.ERROR, "order.pool_acquisition_failed", case_id="INC-002"
                 )
                 return JSONResponse({"error": "order_unavailable"}, status_code=503)
             app.state.order_pool_counters["requests"] += 1
