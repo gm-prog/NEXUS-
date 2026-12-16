@@ -1,6 +1,6 @@
 # NEXUS Documentation Map
 
-**Baseline:** 2026-12-15. **Implemented:** Phase 0 benchmark foundation and bounded Phase 1A local synthetic demo. **Next planned:** Phase 1B. NEXUS remains pre-alpha; no production deployment or customer-facing UI is claimed.
+**Baseline:** 2026-12-15. **Implemented:** Phase 0 benchmark foundation, bounded Phase 1A local synthetic demo, and the INC-002 Phase 1B scenario slice. Phase 1/1B remain partial and in progress. NEXUS remains pre-alpha; no production deployment or customer-facing UI is claimed.
 
 ## Ten-document operating model
 
@@ -16,7 +16,7 @@ The ten-document framework is a coverage model, not a reason to duplicate existi
 | 6 | API/integrations | [API specification](integrations/API-integration-spec.md) | Added; current demo only |
 | 7 | Security/access | [SECURITY.md](../SECURITY.md), [threat model](security/threat-model.md), [permission model](security/permission-model.md) | Existing documents remain authoritative |
 | 8 | AI coding rules | [AGENTS.md](../AGENTS.md), [Claude](../CLAUDE.md), [Copilot](../.github/copilot-instructions.md) | Added |
-| 9 | Feature backlog | [Phase 1B backlog](development/feature-backlog.md), [roadmap](development/roadmap.md), [Phase 1B scenario matrix](development/phase-1b-scenario-matrix.md), [P1B-002 status](development/phase-1b-002-status.md) | Added |
+| 9 | Feature backlog | [Phase 1B backlog](development/feature-backlog.md), [roadmap](development/roadmap.md), [Phase 1B scenario matrix](development/phase-1b-scenario-matrix.md), [P1B-002 status](development/phase-1b-002-status.md), [P1B-003 status](development/phase-1b-003-status.md) | Added |
 | 10 | Test/release runbook | [Runbook](operations/development-and-release-runbook.md), [testing strategy](development/testing-strategy.md) | Added; no deployment environment exists |
 
 ## Source-of-truth and status rules

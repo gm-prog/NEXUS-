@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import sys
+import urllib.error
 import urllib.request
 import uuid
 from pathlib import Path
@@ -21,6 +22,8 @@ ROOT = Path(__file__).resolve().parents[1]
 COMPOSE_FILE = ROOT / "apps/phase1a/compose.yaml"
 BASE_RATE_LIMIT = 10000
 TRIGGERED_RATE_LIMIT = 100
+ORDER_POOL_CAPACITY = 20
+HTTP_SERVICE_UNAVAILABLE = 503
 
 
 def _compose(project: str, *args: str) -> subprocess.CompletedProcess[str]:
@@ -73,6 +76,25 @@ def _json_request(url: str, path: str, *, token: bool = False) -> dict[str, obje
         return json.loads(response.read())
 
 
+def _json_get(url: str, path: str, *, token: bool = False) -> dict[str, object]:
+    headers = {"authorization": "Bearer local-demo-only"} if token else {}
+    request = urllib.request.Request(url + path, headers=headers, method="GET")
+    with urllib.request.urlopen(request, timeout=5) as response:
+        return json.loads(response.read())
+
+
+def _json_post(url: str, path: str, *, token: bool = False) -> tuple[int, dict[str, object]]:
+    headers = {"content-type": "application/json"}
+    if token:
+        headers["authorization"] = "Bearer local-demo-only"
+    request = urllib.request.Request(url + path, data=b"{}", headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=5) as response:
+            return response.status, json.loads(response.read())
+    except urllib.error.HTTPError as error:
+        return error.code, json.loads(error.read())
+
+
 def _teardown_projects(projects: tuple[str, str]) -> None:
     failures: list[str] = []
     for project in projects:
@@ -87,7 +109,41 @@ def _teardown_projects(projects: tuple[str, str]) -> None:
             )
         elif remaining.stdout.strip():
             failures.append(f"containers remain in Compose project {project}: {remaining.stdout}")
+        volumes = _project_volumes(project)
+        if volumes.returncode:
+            failures.append(f"volume check failed for {project}: {volumes.stdout}{volumes.stderr}")
+        elif volumes.stdout.strip():
+            failures.append(f"named volumes remain in Compose project {project}: {volumes.stdout}")
     assert not failures, "\n".join(failures)
+
+
+def _project_volumes(project: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [
+            "docker",
+            "volume",
+            "ls",
+            "--quiet",
+            "--filter",
+            f"label=com.docker.compose.project={project}",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+
+
+def _container_snapshot() -> set[str]:
+    result = subprocess.run(
+        ["docker", "ps", "--all", "--quiet"],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    return set(result.stdout.splitlines())
 
 
 def _run_with_teardown(projects: tuple[str, str], check: Callable[[], None]) -> None:
@@ -101,6 +157,26 @@ def _run_with_teardown(projects: tuple[str, str], check: Callable[[], None]) -> 
         raise
     else:
         _teardown_projects(projects)
+
+
+def _verify_inc002_project_isolation(url_a: str, url_b: str) -> None:
+    _json_post(url_b, "/__demo__/trigger/INC-002", token=True)
+    state_b = _json_get(url_b, "/__demo__/inc002/status", token=True)
+    state_a = _json_get(url_a, "/__demo__/inc002/status", token=True)
+    assert state_b["actor_timeout_enabled"] is True
+    assert state_a["actor_timeout_enabled"] is False
+    for _ in range(ORDER_POOL_CAPACITY):
+        status, _ = _json_post(url_b, "/api/v1/orders")
+        assert status == HTTP_SERVICE_UNAVAILABLE
+    state_b = _json_get(url_b, "/__demo__/inc002/status", token=True)
+    state_a = _json_get(url_a, "/__demo__/inc002/status", token=True)
+    assert state_b["leaked"] == ORDER_POOL_CAPACITY and state_b["ready"] is False
+    assert state_a["leaked"] == 0 and state_a["ready"] is True
+    _json_post(url_b, "/__demo__/reset", token=True)
+    state_b = _json_get(url_b, "/__demo__/inc002/status", token=True)
+    assert state_b["leaked"] == 0 and state_b["ready"] is True
+    assert state_b["actor_timeout_enabled"] is False
+    assert _json_get(url_a, "/__demo__/inc002/status", token=True)["leaked"] == 0
 
 
 def test_teardown_failure_does_not_replace_integration_failure(
@@ -142,6 +218,11 @@ def test_teardown_checks_both_projects_even_when_cleanup_fails(
         return subprocess.CompletedProcess(args, 0, "", "")
 
     monkeypatch.setattr(sys.modules[__name__], "_compose", fake_compose)
+    monkeypatch.setattr(
+        sys.modules[__name__],
+        "_project_volumes",
+        lambda _project: subprocess.CompletedProcess([], 0, "", ""),
+    )
 
     with pytest.raises(AssertionError, match="teardown failed for project-b"):
         _teardown_projects(("project-b", "project-a"))
@@ -154,7 +235,7 @@ def test_teardown_checks_both_projects_even_when_cleanup_fails(
     ]
 
 
-def test_two_compose_projects_keep_gateway_state_and_collector_reads_separate() -> None:
+def test_two_compose_projects_keep_gateway_state_and_collector_reads_separate() -> None:  # noqa: PLR0915
     if shutil.which("docker") is None:
         pytest.skip("Docker executable is unavailable; runtime isolation proof not run")
     try:
@@ -181,6 +262,7 @@ def test_two_compose_projects_keep_gateway_state_and_collector_reads_separate() 
     suffix = uuid.uuid4().hex[:10]
     project_a = f"nexus-iso-a-{suffix}"
     project_b = f"nexus-iso-b-{suffix}"
+    unrelated_containers = _container_snapshot()
 
     def check_isolation() -> None:
         for project in (project_a, project_b):
@@ -203,6 +285,9 @@ def test_two_compose_projects_keep_gateway_state_and_collector_reads_separate() 
             == TRIGGERED_RATE_LIMIT
         )
         assert _json_request(url_a, "/__demo__/status")["rate_limit_per_minute"] == BASE_RATE_LIMIT
+        _json_post(url_b, "/__demo__/reset", token=True)
+
+        _verify_inc002_project_isolation(url_a, url_b)
         _json_request(url_b, "/__demo__/reset", token=True)
         assert _json_request(url_a, "/__demo__/status")["rate_limit_per_minute"] == BASE_RATE_LIMIT
 
@@ -230,5 +315,8 @@ def test_two_compose_projects_keep_gateway_state_and_collector_reads_separate() 
         assert "scenario.synthetic_change_observation" not in collector_a.stdout
         assert "gateway.synthetic_config_change" in collector_b.stdout
         assert "gateway.synthetic_config_change" not in collector_a.stdout
+        assert "order.pool_saturated" in collector_b.stdout
+        assert "order.pool_saturated" not in collector_a.stdout
 
     _run_with_teardown((project_b, project_a), check_isolation)
+    assert _container_snapshot() == unrelated_containers

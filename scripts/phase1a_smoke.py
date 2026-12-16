@@ -105,14 +105,39 @@ def run_lifecycle(
         reset()
 
 
+def verify_inc002(trigger_result: tuple[int, dict[str, Any]]) -> None:
+    status, payload = trigger_result
+    assert status == 200, payload
+    assert payload["fault_service"] == "order-service" and payload["capacity"] == 20, payload
+    assert payload["fixture_timeout_ms"] == 30000, payload
+    assert payload["actual_client_timeout_ms"] == 50 and payload["actual_actor_delay_ms"] == 300
+    for _ in range(20):
+        status, body = request("/api/v1/orders", {})
+        assert status == 503 and body.get("error") == "order_unavailable", body
+    status, state = request("/__demo__/inc002/status", control=True)
+    assert status == 200 and state["capacity"] == 20 and state["leaked"] == 20, state
+    assert state["ready"] is False, state
+    status, body = request("/api/v1/orders", {})
+    assert status == 503, body
+    _, state = request("/__demo__/inc002/status", control=True)
+    assert state["exhausted"] >= 1 and state["leaked"] == 20, state
+    reset()
+    status, state = request("/__demo__/inc002/status", control=True)
+    assert status == 200 and state["leaked"] == 0 and state["ready"] is True, state
+    print("PASS INC-002 bounded pool leak, exhaustion, and deterministic reset")
+
+
 def run_case(case_id: str) -> None:
-    if case_id not in {"INC-001", "INC-005", "INC-006"}:
+    if case_id not in {"INC-001", "INC-002", "INC-005", "INC-006"}:
         raise ValueError(f"unsupported case: {case_id}")
 
     def setup() -> None:
         if case_id == "INC-005":
             status, _ = request("/api/v1/checkout", {"billing_address": {"synthetic": True}})
             assert status == 200, "healthy checkout should work before fault injection"
+        if case_id == "INC-002":
+            status, data = request("/api/v1/orders", {})
+            assert status == 200 and data.get("service") == "order-service", data
 
     def trigger() -> tuple[int, dict[str, Any]]:
         return request(f"/__demo__/trigger/{case_id}", {}, control=True)
@@ -138,6 +163,8 @@ def run_case(case_id: str) -> None:
             assert body["payment_success_rate_before_percent"] == 99.5
             assert body["payment_success_rate_after_percent"] == 12.0
             print("PASS INC-005 direct checkout -> payco-mock; virtual 30s vs 10s timeout")
+        elif case_id == "INC-002":
+            verify_inc002(trigger_result)
         else:
             assert payload["rate_limit_after"] == 100, payload
             status, modeled = request("/__demo__/simulate/inc-006", {}, control=True)
@@ -210,8 +237,8 @@ def verify_collector(since: datetime) -> None:
     for signal, services in found.items():
         print(f"PASS Collector {signal}: {', '.join(sorted(services))}")
     print(
-        "PASS current-run Collector receipt matches required signal/service pairs; "
-        "order-service emits no scenario business log by design"
+        "PASS current-run Collector receipt matches required signal/service pairs, including "
+        "INC-002 order-service and inventory-timeout-actor evidence"
     )
 
 
@@ -219,7 +246,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse and validate the CLI contract before any network or Docker access."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--scenario", choices=["INC-001", "INC-005", "INC-006", "all"], default="all"
+        "--scenario", choices=["INC-001", "INC-002", "INC-005", "INC-006", "all"], default="all"
     )
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--verify-telemetry", action="store_true")
@@ -245,7 +272,7 @@ def main(argv: list[str] | None = None) -> int:
         smoke_started_at = datetime.now(UTC)
         if args.scenario == "all":
             verify_topology()
-            scenarios = ["INC-001", "INC-005", "INC-006"]
+            scenarios = ["INC-001", "INC-002", "INC-005", "INC-006"]
         else:
             scenarios = [args.scenario]
         for repetition in range(args.repeat):

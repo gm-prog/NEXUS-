@@ -38,7 +38,7 @@ def test_verify_telemetry_is_accepted_for_the_complete_scenario_set() -> None:
     assert args.repeat == REPEAT_ARGUMENT
 
 
-@pytest.mark.parametrize("scenario", ["INC-001", "INC-005", "INC-006"])
+@pytest.mark.parametrize("scenario", ["INC-001", "INC-002", "INC-005", "INC-006"])
 def test_verify_telemetry_is_rejected_for_a_single_scenario(
     scenario: str, capsys: pytest.CaptureFixture[str]
 ) -> None:

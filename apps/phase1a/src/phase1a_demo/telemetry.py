@@ -162,6 +162,11 @@ class Telemetry:
             unit="ms",
             description="Synthetic virtual per-call latency observations, not wall-clock duration",
         )
+        self.pool_usage = meter.create_histogram(
+            "nexus.db.pool.used",
+            unit="{connection}",
+            description="Synthetic order pool usage observations",
+        )
 
     def log(self, level: int, message: str, **attributes: Any) -> None:
         # Structured fields are represented in JSON and are bounded, non-sensitive metadata.

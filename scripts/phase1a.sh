@@ -40,7 +40,7 @@ Usage: scripts/phase1a.sh COMMAND [ARG]
   validate              Validate the Compose file
   up                    Build and start the complete local topology, wait for health
   status                Show service health/status
-  run INC-001|INC-005|INC-006|all [--repeat N]
+  run INC-001|INC-002|INC-005|INC-006|all [--repeat N]
   reset                 Clear demo fault state
   logs                  Follow OpenTelemetry Collector stdout proof
   smoke                 Run all scenarios twice and assert Collector signals

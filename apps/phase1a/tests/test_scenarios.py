@@ -9,6 +9,8 @@ import httpx
 from fastapi import FastAPI
 from opentelemetry.sdk._logs.export import InMemoryLogExporter, LogExporter
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
+from psycopg import OperationalError
+from psycopg_pool import PoolClosed, PoolTimeout
 
 from phase1a_demo.app import create_app
 from phase1a_demo.telemetry import Telemetry
@@ -52,6 +54,12 @@ class ServiceRouter(httpx.AsyncBaseTransport):
             return httpx.Response(
                 self.overrides[key], json={"error": "test_rejection"}, request=request
             )
+        if (
+            host == "inventory-timeout-actor"
+            and request.url.path == "/api/v1/inventory"
+            and self.apps[host].state.actor_timeout
+        ):
+            raise httpx.ReadTimeout("bounded unit-test actor timeout", request=request)
         app = self.apps[host]
         return await httpx.ASGITransport(app=app).handle_async_request(request)
 
@@ -78,8 +86,9 @@ class ObservableAsyncLock:
 async def environment(
     metric_readers: dict[str, InMemoryMetricReader] | None = None,
     log_exporters: dict[str, InMemoryLogExporter] | None = None,
+    router_cls: type[ServiceRouter] = ServiceRouter,
 ) -> tuple[dict[str, FastAPI], ServiceRouter, httpx.AsyncClient]:
-    router = ServiceRouter({})
+    router = router_cls({})
     client = httpx.AsyncClient(transport=router)
     env = {
         "NEXUS_DEMO_MODE": "true",
@@ -103,6 +112,7 @@ async def environment(
             "order-service",
             "payment-service",
             "payco-mock",
+            "inventory-timeout-actor",
         ]
     }
     router.apps.update(apps)
@@ -111,6 +121,82 @@ async def environment(
 
 def run(coro: Any) -> Any:
     return asyncio.run(coro)
+
+
+class InFlightTimeoutRouter(ServiceRouter):
+    """Hold an actor inventory call, then surface the order client's timeout."""
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        key = (request.url.host or "", request.url.path)
+        if key == ("inventory-timeout-actor", "/api/v1/inventory") and (
+            gate := self.gates.pop(key, None)
+        ):
+            started, release = gate
+            started.set()
+            await release.wait()
+            raise httpx.ReadTimeout("synthetic in-flight actor timeout", request=request)
+        return await super().handle_async_request(request)
+
+
+class FakeOrderPool:
+    """Twenty reusable fake connections with the same explicit get/put contract."""
+
+    def __init__(self) -> None:
+        self.available: asyncio.Queue[FakeConnection] = asyncio.Queue()
+        for _ in range(20):
+            self.available.put_nowait(FakeConnection())
+        self.fail_puts = 0
+        self.fail_execute_next = False
+        self.getconn_failure: Exception | None = None
+
+    async def getconn(self, *, timeout: float = 0.15) -> FakeConnection:
+        if self.getconn_failure is not None:
+            failure = self.getconn_failure
+            self.getconn_failure = None
+            raise failure
+        try:
+            conn = await asyncio.wait_for(self.available.get(), timeout)
+        except TimeoutError as error:
+            raise PoolTimeout("synthetic pool acquisition timeout") from error
+        if self.fail_execute_next:
+            self.fail_execute_next = False
+            conn.fail_execute = True
+        return conn
+
+    async def putconn(self, conn: FakeConnection) -> None:
+        if self.fail_puts:
+            self.fail_puts -= 1
+            raise RuntimeError("synthetic pool return failure")
+        self.available.put_nowait(conn)
+
+
+class GatedProbePool(FakeOrderPool):
+    """Pause the reset readiness probe until the test releases it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.probe_started = asyncio.Event()
+        self.probe_release = asyncio.Event()
+        self.acquisitions = 0
+
+    async def getconn(self, *, timeout: float = 0.15) -> FakeConnection:
+        self.acquisitions += 1
+        if self.acquisitions > 1:
+            self.probe_started.set()
+            await self.probe_release.wait()
+        return await super().getconn(timeout=timeout)
+
+
+class FakeConnection:
+    fail_execute = False
+
+    async def execute(self, _query: str) -> None:
+        if self.fail_execute:
+            self.fail_execute = False
+            raise RuntimeError("synthetic database failure")
+
+    async def close(self) -> None:
+        return
 
 
 def metric_points(reader: InMemoryMetricReader, name: str) -> list[tuple[str, Any, dict[str, Any]]]:
@@ -412,7 +498,11 @@ def test_trigger_rejection_and_partial_reset_are_reported_without_secrets() -> N
             assert reset.json() == {
                 "error": "downstream_control_failed",
                 "case_id": "reset",
-                "completed_services": ["payment-service"],
+                "completed_services": [
+                    "inventory-timeout-actor",
+                    "order-service",
+                    "payment-service",
+                ],
                 "failed_services": ["payco-mock"],
                 "partial": True,
             }
@@ -604,7 +694,13 @@ def test_concurrent_reset_waits_for_trigger_and_clears_completed_lifecycle() -> 
             control_hosts = [
                 host for host, _, path, _ in router.calls if path == "/__internal__/scenario"
             ]
-            assert control_hosts == ["payco-mock", "payment-service", "payco-mock"]
+            assert control_hosts == [
+                "payco-mock",
+                "inventory-timeout-actor",
+                "order-service",
+                "payment-service",
+                "payco-mock",
+            ]
 
             retriggered = await gateway.post(
                 "http://gateway/__demo__/trigger/INC-005", headers=headers
@@ -638,7 +734,11 @@ def test_partial_reset_keeps_lifecycle_state_and_successful_reset_allows_retrigg
             assert failed_reset.json() == {
                 "error": "downstream_control_failed",
                 "case_id": "reset",
-                "completed_services": ["payment-service"],
+                "completed_services": [
+                    "inventory-timeout-actor",
+                    "order-service",
+                    "payment-service",
+                ],
                 "failed_services": ["payco-mock"],
                 "partial": True,
             }
@@ -825,6 +925,322 @@ def test_telemetry_flush_failure_cannot_replace_scenario_response(monkeypatch: A
             assert timeout.status_code == 504
             assert timeout.json()["logical_latency_ms"] == 30000
         finally:
+            await gateway.aclose()
+            await client.aclose()
+            for app in apps.values():
+                app.state.telemetry.shutdown()
+
+    run(scenario())
+
+
+def test_inc002_authorized_trigger_leaks_twenty_then_bounded_exhaustion_and_reset() -> None:
+    async def scenario() -> None:
+        reader = InMemoryMetricReader()
+        exporter = InMemoryLogExporter()
+        apps, router, client = await environment(
+            metric_readers={"order-service": reader},
+            log_exporters={"order-service": exporter},
+        )
+        order = apps["order-service"]
+        order.state.order_database_required = True
+        order.state.pool = FakeOrderPool()
+        order.state.pool_ready = True
+        gateway = httpx.AsyncClient(transport=httpx.ASGITransport(app=apps["api-gateway"]))
+        auth = {"authorization": "Bearer unit-test-token"}
+        try:
+            unauthorized = await gateway.post("http://gateway/__demo__/trigger/INC-002")
+            unknown = await gateway.post("http://gateway/__demo__/trigger/INC-999", headers=auth)
+            assert unauthorized.status_code == 403
+            assert unknown.status_code == 404
+            triggered = await gateway.post("http://gateway/__demo__/trigger/INC-002", headers=auth)
+            assert triggered.status_code == 200
+            assert triggered.json()["capacity"] == 20
+            duplicate = await gateway.post("http://gateway/__demo__/trigger/INC-002", headers=auth)
+            assert duplicate.json()["duplicate_request"] is True
+
+            for _ in range(20):
+                response = await gateway.post("http://gateway/api/v1/orders", json={})
+                assert response.status_code == 503
+            assert len(order.state.leaked_connections) == 20
+            assert order.state.pool.available.empty()
+            exhausted = await gateway.post("http://gateway/api/v1/orders", json={})
+            assert exhausted.status_code == 503
+            assert order.state.order_pool_counters["exhausted"] == 1
+            assert len(order.state.leaked_connections) == 20
+            usage = metric_points(reader, "nexus.db.pool.used")
+            actual_usage = [
+                point
+                for _, point, attributes in usage
+                if attributes["nexus.provenance"] == "actual_harness_pool_state"
+            ]
+            assert actual_usage and max(point.max for point in actual_usage) == 20
+            assert all(
+                "request.id" not in attributes and "trace_id" not in attributes
+                for _, _, attributes in usage
+            )
+            await order.state.telemetry.flush_logs()
+            order_logs = [record.log_record for record in exporter.get_finished_logs()]
+            bodies = [record.body for record in order_logs]
+            assert "order.pool_saturated" in bodies
+            assert any("Pool exhausted" in str(body) for body in bodies)
+            assert all(
+                record.resource.attributes["service.name"] == "order-service"
+                for record in order_logs
+            )
+            serialized = " ".join(f"{record.body} {record.attributes}" for record in order_logs)
+            assert "ev-002-log-pool-exhausted" in serialized
+            assert "order.pool_acquisition_failed" not in serialized
+            for forbidden in (
+                "ground_truth",
+                "expected_diagnosis",
+                "remediation_guidance",
+                "incident_window.end",
+                "affected_services.impact",
+                "synthetic_fixture_note",
+                "Redis",
+                "network partition",
+                "database server crash",
+            ):
+                assert forbidden.lower() not in serialized.lower()
+
+            reset = await gateway.post("http://gateway/__demo__/reset", headers=auth)
+            assert reset.status_code == 200 and reset.json()["reset"] is True, (
+                reset.text,
+                router.calls[-5:],
+                apps["inventory-timeout-actor"].state.actor_timeout,
+            )
+            assert len(order.state.leaked_connections) == 0
+            assert order.state.pool.available.qsize() == 20
+            repeated = await gateway.post("http://gateway/__demo__/reset", headers=auth)
+            assert repeated.status_code == 200 and repeated.json()["reset"] is True
+        finally:
+            await gateway.aclose()
+            await client.aclose()
+            for app in apps.values():
+                app.state.telemetry.shutdown()
+
+    run(scenario())
+
+
+def test_inc002_inventory_actor_healthy_and_controlled_delay() -> None:
+    async def scenario() -> None:
+        apps, _, client = await environment()
+        actor = apps["inventory-timeout-actor"]
+        direct = httpx.AsyncClient(transport=httpx.ASGITransport(app=actor))
+        headers = {"authorization": "Bearer unit-test-token"}
+        try:
+            healthy = await direct.get("http://actor/api/v1/inventory")
+            assert healthy.status_code == 200
+            control = await direct.post(
+                "http://actor/__internal__/scenario",
+                json={"case_id": "INC-002"},
+                headers=headers,
+            )
+            assert control.status_code == 200
+            started = asyncio.get_running_loop().time()
+            delayed = await direct.get("http://actor/api/v1/inventory")
+            elapsed = asyncio.get_running_loop().time() - started
+            assert delayed.status_code == 200
+            assert elapsed >= 0.25
+        finally:
+            await direct.aclose()
+            await client.aclose()
+            for app in apps.values():
+                app.state.telemetry.shutdown()
+
+    run(scenario())
+
+
+def test_inc002_error_and_cancellation_paths_return_connections() -> None:
+    async def scenario() -> None:
+        apps, router, client = await environment()
+        order = apps["order-service"]
+        order.state.order_database_required = True
+        order.state.pool = FakeOrderPool()
+        order.state.pool_ready = True
+        gateway = httpx.AsyncClient(transport=httpx.ASGITransport(app=apps["api-gateway"]))
+        try:
+            order.state.pool.fail_execute_next = True
+            failed_db = await gateway.post("http://gateway/api/v1/orders", json={})
+            assert failed_db.status_code == 503
+            assert order.state.pool.available.qsize() == 20
+
+            router.failures.add(("inventory-timeout-actor", "/api/v1/inventory"))
+            failed_dependency = await gateway.post("http://gateway/api/v1/orders", json={})
+            assert failed_dependency.status_code == 503
+            assert order.state.pool.available.qsize() == 20
+            router.failures.clear()
+
+            started, release = asyncio.Event(), asyncio.Event()
+            router.gates[("inventory-timeout-actor", "/api/v1/inventory")] = (started, release)
+            task = asyncio.create_task(gateway.post("http://gateway/api/v1/orders", json={}))
+            await asyncio.wait_for(started.wait(), timeout=1)
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+            assert order.state.pool.available.qsize() == 20
+            assert order.state.leaked_connections == []
+        finally:
+            await gateway.aclose()
+            await client.aclose()
+            for app in apps.values():
+                app.state.telemetry.shutdown()
+
+    run(scenario())
+
+
+def test_inc002_partial_reset_reports_leak_and_retry_recovers() -> None:
+    async def scenario() -> None:
+        apps, _, client = await environment()
+        order = apps["order-service"]
+        order.state.order_database_required = True
+        pool = FakeOrderPool()
+        order.state.pool = pool
+        order.state.pool_ready = True
+        order.state.leaked_connections = [pool.available.get_nowait()]
+        pool.fail_puts = 1
+        gateway = httpx.AsyncClient(transport=httpx.ASGITransport(app=apps["api-gateway"]))
+        auth = {"authorization": "Bearer unit-test-token"}
+        try:
+            partial = await gateway.post("http://gateway/__demo__/reset", headers=auth)
+            assert partial.status_code == 502
+            assert partial.json()["partial"] is True
+            assert partial.json()["failed_services"] == ["order-service"]
+            assert len(order.state.leaked_connections) == 1
+            restored = await gateway.post("http://gateway/__demo__/reset", headers=auth)
+            assert restored.status_code == 200 and restored.json()["reset"] is True
+            assert order.state.leaked_connections == []
+            assert pool.available.qsize() == 20
+        finally:
+            await gateway.aclose()
+            await client.aclose()
+            for app in apps.values():
+                app.state.telemetry.shutdown()
+
+    run(scenario())
+
+
+def test_inc002_genuine_pool_timeout_emits_exhaustion_evidence() -> None:
+    async def scenario() -> None:
+        exporter = InMemoryLogExporter()
+        apps, _, client = await environment(log_exporters={"order-service": exporter})
+        order = apps["order-service"]
+        pool = FakeOrderPool()
+        order.state.order_database_required = True
+        order.state.pool = pool
+        order.state.pool_ready = True
+        order.state.leaked_connections = [pool.available.get_nowait() for _ in range(20)]
+        gateway = httpx.AsyncClient(transport=httpx.ASGITransport(app=apps["api-gateway"]))
+        try:
+            response = await gateway.post("http://gateway/api/v1/orders", json={})
+            assert response.status_code == 503
+            assert response.json() == {"error": "order_unavailable"}
+            assert order.state.order_pool_counters == {"requests": 0, "exhausted": 1}
+            await order.state.telemetry.flush_logs()
+            records = [record.log_record for record in exporter.get_finished_logs()]
+            serialized = " ".join(f"{record.body} {record.attributes}" for record in records)
+            assert "Pool exhausted" in serialized
+            assert "ev-002-log-pool-exhausted" in serialized
+            assert "order.pool_acquisition_failed" not in serialized
+            assert all(
+                record.resource.attributes["service.name"] == "order-service" for record in records
+            )
+        finally:
+            await gateway.aclose()
+            await client.aclose()
+            for app in apps.values():
+                app.state.telemetry.shutdown()
+
+    run(scenario())
+
+
+def test_inc002_non_timeout_pool_acquisition_failure_is_not_exhaustion() -> None:
+    async def scenario() -> None:
+        exporter = InMemoryLogExporter()
+        apps, _, client = await environment(log_exporters={"order-service": exporter})
+        order = apps["order-service"]
+        pool = FakeOrderPool()
+        order.state.order_database_required = True
+        order.state.pool = pool
+        order.state.pool_ready = True
+        gateway = httpx.AsyncClient(transport=httpx.ASGITransport(app=apps["api-gateway"]))
+        try:
+            failures = (
+                PoolClosed("synthetic pool closed"),
+                OperationalError("synthetic database unavailable"),
+            )
+            for failure in failures:
+                pool.getconn_failure = failure
+                response = await gateway.post("http://gateway/api/v1/orders", json={})
+                assert response.status_code == 503
+                assert response.json() == {"error": "order_unavailable"}
+            assert order.state.order_pool_counters == {"requests": 0, "exhausted": 0}
+            await order.state.telemetry.flush_logs()
+            records = [record.log_record for record in exporter.get_finished_logs()]
+            serialized = " ".join(f"{record.body} {record.attributes}" for record in records)
+            assert serialized.count("order.pool_acquisition_failed") == len(failures)
+            assert "Pool exhausted" not in serialized
+            assert "ev-002-log-pool-exhausted" not in serialized
+            assert "synthetic pool closed" not in serialized
+            assert "synthetic database unavailable" not in serialized
+        finally:
+            await gateway.aclose()
+            await client.aclose()
+            for app in apps.values():
+                app.state.telemetry.shutdown()
+
+    run(scenario())
+
+
+def test_inc002_reset_race_does_not_retain_in_flight_timeout() -> None:
+    async def scenario() -> None:
+        apps, router, client = await environment(router_cls=InFlightTimeoutRouter)
+        order = apps["order-service"]
+        pool = GatedProbePool()
+        order.state.order_database_required = True
+        order.state.pool = pool
+        order.state.pool_ready = True
+        gateway = httpx.AsyncClient(transport=httpx.ASGITransport(app=apps["api-gateway"]))
+        auth = {"authorization": "Bearer unit-test-token"}
+        actor_started, actor_release = asyncio.Event(), asyncio.Event()
+        router.gates[("inventory-timeout-actor", "/api/v1/inventory")] = (
+            actor_started,
+            actor_release,
+        )
+        try:
+            triggered = await gateway.post("http://gateway/__demo__/trigger/INC-002", headers=auth)
+            assert triggered.status_code == 200
+            assert order.state.inc002_enabled is True
+
+            order_request = asyncio.create_task(
+                gateway.post("http://gateway/api/v1/orders", json={})
+            )
+            await asyncio.wait_for(actor_started.wait(), timeout=1)
+            assert pool.available.qsize() == 19
+
+            reset_task = asyncio.create_task(
+                gateway.post("http://gateway/__demo__/reset", headers=auth)
+            )
+            await asyncio.wait_for(pool.probe_started.wait(), timeout=1)
+            assert order.state.inc002_enabled is False
+
+            actor_release.set()
+            request_response = await order_request
+            assert request_response.status_code == 503
+            assert request_response.json() == {"error": "order_unavailable"}
+
+            pool.probe_release.set()
+            reset_response = await reset_task
+            assert reset_response.status_code == 200
+            assert reset_response.json()["reset"] is True
+            assert order.state.leaked_connections == []
+            assert pool.available.qsize() == 20
+            assert order.state.inc002_enabled is False
+        finally:
+            actor_release.set()
+            pool.probe_release.set()
             await gateway.aclose()
             await client.aclose()
             for app in apps.values():
