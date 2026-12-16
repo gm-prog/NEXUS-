@@ -1,11 +1,11 @@
 # P1B-003 Status — INC-002 Order Pool Exhaustion
 
-**State:** Implemented in the isolated feature worktree; local verification is partial. Phase 1 and Phase 1B remain partial and in progress. This is one synthetic scenario slice, not the full eleven-application-service topology, a production database design, or the P1B-011 application-state prototype.
+**State:** Implemented in the isolated feature worktree; Phase 1 and Phase 1B remain partial and in progress. This is one synthetic scenario slice, not the full eleven-application-service topology, a production database design, or the P1B-011 application-state prototype.
 
 ## Source and fixture boundary
 
 - Base: `3fe55ad74f321bd70b01217d9b62133f3c7201d7` (`origin/master`, merged P1B-002).
-- Tested head: pending final commit and exact-head CI.
+- Tested implementation head: `3756d31b5afcfeb57ac3e847125db82ad5bb6525`.
 - Case and environment: `INC-002`, `env-prod-us-east-1`.
 - The only affected fixture application service is `svc-003-order` / `order-service`. PostgreSQL is infrastructure. `inventory-service` is only a named downstream dependency; the timeout actor has no fixture service ID and is not an application inventory service.
 - Synthetic change observation: `chg-001-deploy-order-v142`, commit `ghi789jkl012`, deployment `deploy-790`, version `1.4.2`, `svc-003-order`, `ci-bot`, at the fixture's `2024-01-16T14:00:00Z` and `2024-01-15T10:00:00Z` timestamps.
@@ -33,10 +33,12 @@
 | Focused INC-002 unit behavior | PASS when directly invoked: actor mode, controlled 20/20 leak, bounded 21st failure, connection return on database/dependency errors and cancellation, partial reset/retry, pool metrics and safe log provenance. |
 | Full Phase 1A app suite | 20 tests reached the all-passing progress marker; the Windows runner process remained alive after test completion, so no final pytest exit status was captured. |
 | Full root pytest | 447 collected; execution reached 100% with failures and skips, but the Windows runner process remained alive before the final summary. Exact pass/fail counts are unavailable from this run. This is not recorded as a pass. |
-| Ruff | Format was applied. Final format/lint check pending after the last edits. |
-| Compose config | PASS before the final PostgreSQL volume mount correction; must rerun. |
+| Ruff | PASS: exact-head Python 3.11 and 3.12 CI jobs. |
+| Compose config | PASS: local validation and both exact-head CI jobs. |
 | Docker Compose smoke and two-project isolation | BLOCKED: Docker Desktop client is installed, but its Linux engine named pipe is unavailable (`docker info` cannot connect). No runtime integration result is claimed. |
-| Benchmark CLI, wheel smoke, exact-head hosted CI, push, Draft PR | Pending. |
+| Benchmark CLI, wheel smoke | PASS: all 22 benchmark cases validate; hosted wheel smoke passes. |
+| Exact-head hosted CI | PASS: [run 49735275177](https://github.com/gm-prog/NEXUS-/actions/runs/49735275177), head `3756d31b5afcfeb57ac3e847125db82ad5bb6525`; Python 3.11, Python 3.12 (including Compose integration), and wheel smoke all succeeded. |
+| Push and Draft PR | PASS: branch pushed; [Draft PR #8](https://github.com/gm-prog/NEXUS-/pull/8). |
 
 The separate P1B-002 P3 KeyboardInterrupt smoke-cleanup follow-up remains outside this scenario slice. ADR-0006 remains unchanged: this scenario's isolated PostgreSQL is harness infrastructure and makes no durable telemetry or production application-state store decision.
 
@@ -46,6 +48,6 @@ The separate P1B-002 P3 KeyboardInterrupt smoke-cleanup follow-up remains outsid
 - Repository Ruff format check, Ruff lint, `git diff --check`, Compose config validation, and benchmark help/list/validate passed; all 22 cases validate.
 - Four focused INC-002 unit test functions passed when invoked directly. The full app pytest run reached 20/20 passing progress markers, but the Windows pytest process did not return an exit status. The root run collected 447 tests and reached 100% with failures/skips, then likewise failed to return a summary; it is not counted as a pass.
 - Compose smoke and two-project runtime isolation are blocked because Docker Desktop's Linux engine named pipe is unavailable. Root wheel smoke could not start because WSL Bash returned `Bash/Service/CreateInstance/E_ACCESSDENIED`.
-- Exact-head CI, push and Draft PR remain pending at this documentation snapshot.
+- Exact-head hosted CI run 49735275177 passed for Python 3.11, Python 3.12 (including Compose integration), and wheel smoke. It tested `3756d31b5afcfeb57ac3e847125db82ad5bb6525`, the current Draft PR head.
 
-The first Draft PR workflow run, [49734718324](https://github.com/gm-prog/NEXUS-/actions/runs/49734718324), tested `81f67779b2a09f1a47ab2bb4ee5ea3f6ca884fec`. Wheel smoke passed; both Python jobs passed setup, locked sync, format and lint, then failed two Collector unit assertions that still hard-coded the prior five-service matrix. The remaining 446 root tests passed in each job. Those assertions now derive expected trace/metric counts from the six-service map and account for the two newly required log resources; the focused Collector suite passes 22/22. A new exact-head CI run is pending.
+The first Draft PR workflow run, [49734718324](https://github.com/gm-prog/NEXUS-/actions/runs/49734718324), tested `81f67779b2a09f1a47ab2bb4ee5ea3f6ca884fec`. It exposed two stale Collector assertions; these were corrected. The subsequent exact-head workflow run listed above passed all jobs.
