@@ -253,8 +253,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     args = parser.parse_args(argv)
     if args.repeat < 1 or args.repeat > 5:
         parser.error("--repeat must be between 1 and 5")
-    # The Collector matrix covers all three scenarios; a single-scenario run has no
-    # scenario-specific signal/service expectations, so it cannot verify telemetry.
+    # The Collector matrix requires the complete four-scenario demo run; a single-scenario
+    # run cannot produce the full signal/service evidence set required for telemetry verification.
     if args.verify_telemetry and args.scenario != "all":
         parser.error(
             "--verify-telemetry requires --scenario all; "
