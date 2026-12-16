@@ -17,7 +17,7 @@ import urllib.request
 from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent
@@ -27,6 +27,9 @@ if str(SCRIPT_DIR) not in sys.path:
 from phase1a_collector import wait_for_collector_evidence  # noqa: E402
 from phase1a_gateway import gateway_url  # noqa: E402
 from phase1a_project import project_name  # noqa: E402
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 TOKEN = os.environ.get("NEXUS_DEMO_TOKEN", "local-demo-only")
 PROJECT_NAME = project_name(REPO_ROOT)
@@ -81,46 +84,73 @@ def reset() -> None:
         raise AssertionError(f"reset failed: HTTP {status} {payload}")
 
 
-def run_case(case_id: str) -> None:
-    reset()
-    if case_id == "INC-001":
-        status, payload = request("/__demo__/trigger/INC-001", {}, control=True)
-        assert (
-            status == 200 and payload["metric"]["window"] == "synthetic 5-minute evidence window"
-        ), payload
-        # The scenario header marks the controlled request; the omitted billing
-        # address is not logged.
-        status, payload = request_with_scenario("/api/v1/checkout", {}, "INC-001")
-        assert status == 500 and payload.get("service") == "payment-service", payload
-        print(
-            "PASS INC-001 gateway -> checkout -> payment; controlled HTTP 500; synthetic 5m metric"
-        )
-    elif case_id == "INC-005":
-        status, _ = request("/api/v1/checkout", {"billing_address": {"synthetic": True}})
-        assert status == 200, "healthy checkout should work before fault injection"
-        status, payload = request("/__demo__/trigger/INC-005", {}, control=True)
-        assert status == 200 and payload["path"] == "checkout-service -> payco-mock", payload
-        status, payload = request_with_scenario("/api/v1/checkout", {}, "INC-005")
-        assert status == 504, payload
-        assert payload["logical_latency_ms"] == 30000 and payload["timeout_ms"] == 10000, payload
-        assert payload["payment_success_rate_before_percent"] == 99.5
-        assert payload["payment_success_rate_after_percent"] == 12.0
-        print("PASS INC-005 direct checkout -> payco-mock; virtual 30s vs 10s timeout")
-    elif case_id == "INC-006":
-        status, payload = request("/__demo__/trigger/INC-006", {}, control=True)
-        assert status == 200 and payload["rate_limit_after"] == 100, payload
-        status, modeled = request("/__demo__/simulate/inc-006", {}, control=True)
-        assert status == 200 and modeled["modeled_http_5xx_percent"] == 95.0, modeled
-        statuses: Counter[int] = Counter()
-        routes = ["checkout", "orders", "payments"]
-        for index in range(100):
-            status, _ = request(f"/api/v1/{routes[index % len(routes)]}", {})
-            statuses[status] += 1
-        assert statuses == Counter({503: 95, 429: 3, 200: 2}), dict(statuses)
-        print("PASS INC-006 95/3/2 synthetic model plus separate real HTTP decision sample")
+def run_lifecycle(
+    setup: Callable[[], None],
+    trigger: Callable[[], Any],
+    verify: Callable[[Any], None],
+) -> None:
+    """Run shared reset/setup/trigger/assertion/cleanup around scenario callbacks."""
+    try:
+        reset()
+        setup()
+        result = trigger()
+        verify(result)
+    except Exception as error:
+        try:
+            reset()
+        except Exception as cleanup_error:
+            error.add_note(f"Lifecycle cleanup also failed: {cleanup_error}")
+        raise
     else:
+        reset()
+
+
+def run_case(case_id: str) -> None:
+    if case_id not in {"INC-001", "INC-005", "INC-006"}:
         raise ValueError(f"unsupported case: {case_id}")
-    reset()
+
+    def setup() -> None:
+        if case_id == "INC-005":
+            status, _ = request("/api/v1/checkout", {"billing_address": {"synthetic": True}})
+            assert status == 200, "healthy checkout should work before fault injection"
+
+    def trigger() -> tuple[int, dict[str, Any]]:
+        return request(f"/__demo__/trigger/{case_id}", {}, control=True)
+
+    def verify(trigger_result: tuple[int, dict[str, Any]]) -> None:
+        status, payload = trigger_result
+        assert status == 200, payload
+        if case_id == "INC-001":
+            assert payload["metric"]["window"] == "synthetic 5-minute evidence window", payload
+            # The scenario header marks the controlled request; the omitted billing
+            # address is not logged.
+            status, body = request_with_scenario("/api/v1/checkout", {}, "INC-001")
+            assert status == 500 and body.get("service") == "payment-service", body
+            print(
+                "PASS INC-001 gateway -> checkout -> payment; controlled HTTP 500; "
+                "synthetic 5m metric"
+            )
+        elif case_id == "INC-005":
+            assert payload["path"] == "checkout-service -> payco-mock", payload
+            status, body = request_with_scenario("/api/v1/checkout", {}, "INC-005")
+            assert status == 504, body
+            assert body["logical_latency_ms"] == 30000 and body["timeout_ms"] == 10000, body
+            assert body["payment_success_rate_before_percent"] == 99.5
+            assert body["payment_success_rate_after_percent"] == 12.0
+            print("PASS INC-005 direct checkout -> payco-mock; virtual 30s vs 10s timeout")
+        else:
+            assert payload["rate_limit_after"] == 100, payload
+            status, modeled = request("/__demo__/simulate/inc-006", {}, control=True)
+            assert status == 200 and modeled["modeled_http_5xx_percent"] == 95.0, modeled
+            statuses: Counter[int] = Counter()
+            routes = ["checkout", "orders", "payments"]
+            for index in range(100):
+                status, _ = request(f"/api/v1/{routes[index % len(routes)]}", {})
+                statuses[status] += 1
+            assert statuses == Counter({503: 95, 429: 3, 200: 2}), dict(statuses)
+            print("PASS INC-006 95/3/2 synthetic model plus separate real HTTP decision sample")
+
+    run_lifecycle(setup, trigger, verify)
 
 
 def request_with_scenario(
@@ -227,7 +257,8 @@ def main(argv: list[str] | None = None) -> int:
         print("Phase 1A smoke checks passed")
         return 0
     except (AssertionError, RuntimeError, OSError, ValueError) as error:
-        message = f"Phase 1A smoke check failed: {error}"
+        details = [str(error), *getattr(error, "__notes__", [])]
+        message = "Phase 1A smoke check failed: " + "\n".join(details)
         print(message, file=sys.stderr)
         if os.environ.get("GITHUB_ACTIONS") == "true":
             annotation = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
