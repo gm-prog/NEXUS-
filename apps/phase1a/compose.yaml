@@ -18,6 +18,23 @@ services:
       retries: 30
       start_period: 5s
 
+  user-postgres:
+    image: postgres:18.7-alpine3.25
+    environment:
+      POSTGRES_DB: nexus_user
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: local-demo-admin-only
+    volumes:
+      - user-postgres-data:/var/lib/postgresql
+      - ./user-postgres-init:/docker-entrypoint-initdb.d:ro
+    networks: [phase1a]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d nexus_user"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+      start_period: 5s
+
   inventory-timeout-actor:
     build:
       context: ../..
@@ -39,6 +56,34 @@ services:
       timeout: 2s
       retries: 20
       start_period: 5s
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+
+  index-migration-actor:
+    build:
+      context: ../..
+      dockerfile: apps/phase1a/Dockerfile
+    image: nexus-phase1a-app:0.1.0
+    command: ["python", "-m", "phase1a_demo.server"]
+    environment:
+      NEXUS_SERVICE_NAME: index-migration-actor
+      NEXUS_DEMO_MODE: "true"
+      NEXUS_DEMO_TOKEN: local-demo-only
+      MIGRATION_DATABASE_DSN: postgresql://nexus_user_migrator:local-demo-migrator-only@user-postgres:5432/nexus_user
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+    networks: [phase1a]
+    depends_on:
+      user-postgres:
+        condition: service_healthy
+      otel-collector:
+        condition: service_healthy
+    healthcheck: &app_health
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
     read_only: true
     tmpfs: [/tmp]
     security_opt: [no-new-privileges:true]
@@ -71,12 +116,7 @@ services:
     depends_on:
       otel-collector:
         condition: service_healthy
-    healthcheck: &app_health
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=2)"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
-      start_period: 10s
+    healthcheck: *app_health
     read_only: true
     tmpfs: [/tmp]
     security_opt: [no-new-privileges:true]
@@ -99,6 +139,52 @@ services:
       order-postgres:
         condition: service_healthy
       inventory-timeout-actor:
+        condition: service_healthy
+      otel-collector:
+        condition: service_healthy
+    healthcheck: *app_health
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+
+  user-service:
+    build:
+      context: ../..
+      dockerfile: apps/phase1a/Dockerfile
+    image: nexus-phase1a-app:0.1.0
+    command: ["python", "-m", "phase1a_demo.server"]
+    environment:
+      NEXUS_SERVICE_NAME: user-service
+      NEXUS_DEMO_MODE: "true"
+      NEXUS_DEMO_TOKEN: local-demo-only
+      USER_DATABASE_DSN: postgresql://nexus_user_reader:local-demo-reader-only@user-postgres:5432/nexus_user
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+    networks: [phase1a]
+    depends_on:
+      user-postgres:
+        condition: service_healthy
+      otel-collector:
+        condition: service_healthy
+    healthcheck: *app_health
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+
+  auth-service:
+    build:
+      context: ../..
+      dockerfile: apps/phase1a/Dockerfile
+    image: nexus-phase1a-app:0.1.0
+    command: ["python", "-m", "phase1a_demo.server"]
+    environment:
+      NEXUS_SERVICE_NAME: auth-service
+      NEXUS_DEMO_MODE: "true"
+      NEXUS_DEMO_TOKEN: local-demo-only
+      USER_URL: http://user-service:8000
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+    networks: [phase1a]
+    depends_on:
+      user-service:
         condition: service_healthy
       otel-collector:
         condition: service_healthy
@@ -167,6 +253,8 @@ services:
       ORDER_URL: http://order-service:8000
       PAYMENT_URL: http://payment-service:8000
       PAYCO_URL: http://payco-mock:8000
+      AUTH_URL: http://auth-service:8000
+      USER_URL: http://user-service:8000
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
     ports:
       - "127.0.0.1::8000"
@@ -182,6 +270,10 @@ services:
         condition: service_healthy
       payco-mock:
         condition: service_healthy
+      auth-service:
+        condition: service_healthy
+      user-service:
+        condition: service_healthy
     healthcheck: *app_health
     read_only: true
     tmpfs: [/tmp]
@@ -193,3 +285,4 @@ networks:
 
 volumes:
   order-postgres-data:
+  user-postgres-data:

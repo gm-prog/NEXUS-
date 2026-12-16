@@ -127,8 +127,64 @@ def verify_inc002(trigger_result: tuple[int, dict[str, Any]]) -> None:
     print("PASS INC-002 bounded pool leak, exhaustion, and deterministic reset")
 
 
+def verify_inc003(trigger_result: tuple[int, dict[str, Any]]) -> None:
+    status, payload = trigger_result
+    assert status == 200, payload
+    assert payload["fault_service"] == "user-service", payload
+    assert payload["downstream_service"] == "auth-service", payload
+    assert payload["service_id"] == "svc-004-user", payload
+    assert payload["downstream_service_id"] == "svc-005-auth", payload
+    assert payload["index_name"] == "idx_users_email", payload
+    assert payload["change_id"] == "chg-001-deploy-migration-drop-index", payload
+    assert payload["deployment_id"] == "deploy-791", payload
+    assert payload["commit_sha"] == "mno345pqr678", payload
+    assert payload["baseline_plan"] == "index", payload
+    assert payload["harness_rows"] == 200000 and payload["fixture_rows"] == 2500000, payload
+
+    # Exercise the real auth -> user call relation; the downstream user lookup is
+    # slow enough that auth's bounded client timeout trips.
+    status, body = request_with_scenario(
+        "/api/v1/auth/login", {"email": "user000042@example.invalid"}, "INC-003"
+    )
+    assert status == 504, body
+    assert body["downstream_service"] == "user-service", body
+    assert body["provenance"] == "synthetic_harness_timeout_bound", body
+
+    status, state = request("/__demo__/inc003/status", control=True)
+    assert status == 200, state
+    assert state["index_present"] is False, state
+    assert state["migration_index_present"] is False, state
+    assert state["plan"] == "sequential", state
+    assert state["table_owner"] != "nexus_user_migrator", state
+    measurements = state["measurements"]
+    assert measurements["baseline"]["plan"] == "index", state
+    assert measurements["baseline"]["index_present"] is True, state
+    assert measurements["degraded"]["plan"] == "sequential", state
+    assert measurements["degraded"]["index_present"] is False, state
+    assert measurements["degraded"]["median_ms"] > measurements["baseline"]["median_ms"], state
+    assert measurements["degraded"]["median_ms"] < 30000, state
+    assert state["harness_rows"] == 200000 and state["fixture_rows"] == 2500000, state
+    assert state["samples_per_measurement"] == 5, state
+
+    reset()
+
+    status, restored = request("/__demo__/inc003/status", control=True)
+    assert status == 200, restored
+    assert restored["index_present"] is True, restored
+    assert restored["plan"] == "index", restored
+    assert restored["scenario_enabled"] is False, restored
+    assert restored["measurements"] == {}, restored
+
+    status, body = request("/api/v1/auth/login", {"email": "user000042@example.invalid"})
+    assert status == 200 and body["status"] == "authenticated", body
+    print(
+        "PASS INC-003 real index -> Seq Scan -> index plan transition, auth downstream "
+        "timeout, and deterministic index restore"
+    )
+
+
 def run_case(case_id: str) -> None:
-    if case_id not in {"INC-001", "INC-002", "INC-005", "INC-006"}:
+    if case_id not in {"INC-001", "INC-002", "INC-003", "INC-005", "INC-006"}:
         raise ValueError(f"unsupported case: {case_id}")
 
     def setup() -> None:
@@ -165,6 +221,8 @@ def run_case(case_id: str) -> None:
             print("PASS INC-005 direct checkout -> payco-mock; virtual 30s vs 10s timeout")
         elif case_id == "INC-002":
             verify_inc002(trigger_result)
+        elif case_id == "INC-003":
+            verify_inc003(trigger_result)
         else:
             assert payload["rate_limit_after"] == 100, payload
             status, modeled = request("/__demo__/simulate/inc-006", {}, control=True)
@@ -238,7 +296,8 @@ def verify_collector(since: datetime) -> None:
         print(f"PASS Collector {signal}: {', '.join(sorted(services))}")
     print(
         "PASS current-run Collector receipt matches required signal/service pairs, including "
-        "INC-002 order-service and inventory-timeout-actor evidence"
+        "INC-002 order-service/inventory-timeout-actor and "
+        "INC-003 user-service/auth-service evidence"
     )
 
 
@@ -246,14 +305,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse and validate the CLI contract before any network or Docker access."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--scenario", choices=["INC-001", "INC-002", "INC-005", "INC-006", "all"], default="all"
+        "--scenario",
+        choices=["INC-001", "INC-002", "INC-003", "INC-005", "INC-006", "all"],
+        default="all",
     )
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--verify-telemetry", action="store_true")
     args = parser.parse_args(argv)
     if args.repeat < 1 or args.repeat > 5:
         parser.error("--repeat must be between 1 and 5")
-    # The Collector matrix requires the complete four-scenario demo run; a single-scenario
+    # The Collector matrix requires the complete five-scenario demo run; a single-scenario
     # run cannot produce the full signal/service evidence set required for telemetry verification.
     if args.verify_telemetry and args.scenario != "all":
         parser.error(
@@ -272,7 +333,7 @@ def main(argv: list[str] | None = None) -> int:
         smoke_started_at = datetime.now(UTC)
         if args.scenario == "all":
             verify_topology()
-            scenarios = ["INC-001", "INC-002", "INC-005", "INC-006"]
+            scenarios = ["INC-001", "INC-002", "INC-003", "INC-005", "INC-006"]
         else:
             scenarios = [args.scenario]
         for repetition in range(args.repeat):

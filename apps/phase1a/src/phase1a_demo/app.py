@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import time
 from collections.abc import Mapping
 from contextlib import asynccontextmanager
@@ -20,6 +21,14 @@ from opentelemetry.sdk.metrics.export import MetricReader
 from opentelemetry.trace import SpanKind, Status, StatusCode
 from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
+from phase1a_demo.query_plan import (
+    INDEX_PLAN,
+    PlanShapeError,
+    classify_plan,
+    plan_entries,
+    plan_timing,
+    summarize_samples,
+)
 from phase1a_demo.telemetry import (
     Telemetry,
     instrument_request,
@@ -34,12 +43,56 @@ SERVICE_NAMES = {
     "payment-service",
     "payco-mock",
     "inventory-timeout-actor",
+    "user-service",
+    "auth-service",
+    "index-migration-actor",
 }
-CONTROL_CASES = {"INC-001", "INC-002", "INC-005", "INC-006"}
+CONTROL_CASES = {"INC-001", "INC-002", "INC-003", "INC-005", "INC-006"}
+
+# INC-003 harness constants. Only the row count and the auth-side client timeout are
+# reduced from the fixture's production values; both are recorded as harness assumptions.
+INC003_INDEX_NAME = "idx_users_email"
+INC003_QUERY_SAMPLES = 5
+INC003_SYNTHETIC_EMAIL = "user000042@example.invalid"
+INC003_AMPLIFICATION_SECONDS = 0.3
+INC003_AUTH_TIMEOUT_MS = 150
+INC003_EMAIL_MAX_LENGTH = 254
+_EMAIL_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}@[a-z0-9.-]{1,190}$")
+INDEX_PRESENT_SQL = (
+    "SELECT EXISTS (SELECT 1 FROM pg_indexes "
+    "WHERE schemaname = 'public' AND indexname = 'idx_users_email')"
+)
+PLAN_SQL = (
+    "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT user_ref FROM public.users WHERE email = %s"
+)
+LOOKUP_SQL = "SELECT user_ref FROM public.users WHERE email = %s"
+DROP_INDEX_SQL = "SELECT public.nexus_inc003_drop_users_email_index()"
+CREATE_INDEX_SQL = "SELECT public.nexus_inc003_restore_users_email_index()"
+ANALYZE_SQL = "SELECT public.nexus_inc003_analyze_users()"
+READER_DROP_PROBE_SQL = "DROP INDEX IF EXISTS public.idx_users_email"
+INSERT_PROBE_SQL = (
+    "INSERT INTO public.users (user_ref, email, display_name) "
+    "VALUES ('role-probe', 'role-probe@example.invalid', 'role probe')"
+)
+INC003_HARNESS_ROWS = 200_000
+INC003_FIXTURE_ROWS = 2_500_000
+
+
+def valid_demo_email(value: object) -> bool:
+    """Bound and validate a synthetic lookup value without echoing it anywhere."""
+    return (
+        isinstance(value, str)
+        and len(value) <= INC003_EMAIL_MAX_LENGTH
+        and _EMAIL_PATTERN.match(value) is not None
+    )
 
 
 class ControlRejected(RuntimeError):
     """A downstream service rejected a demo control request."""
+
+
+class DemoDatabaseUnavailable(RuntimeError):
+    """A scenario database is not configured or cannot be reached."""
 
 
 def create_app(
@@ -84,6 +137,52 @@ def create_app(
                 application.state.telemetry.log(logging.ERROR, "order.pool_startup_failed")
             else:
                 application.state.pool_ready = True
+        if service_name == "user-service" and env.get("USER_DATABASE_DSN"):
+            factory = pool_factory or AsyncConnectionPool
+            application.state.user_pool = factory(
+                conninfo=env["USER_DATABASE_DSN"],
+                min_size=1,
+                max_size=4,
+                max_waiting=4,
+                timeout=0.5,
+                reconnect_timeout=5,
+                kwargs={
+                    "connect_timeout": 1,
+                    "options": "-c statement_timeout=2000 -c lock_timeout=1000",
+                },
+                open=False,
+            )
+            try:
+                await application.state.user_pool.open()
+                await application.state.user_pool.wait(timeout=10)
+            except Exception:  # noqa: BLE001 - readiness must fail closed without DB detail leakage
+                application.state.user_pool_ready = False
+                application.state.telemetry.log(logging.ERROR, "user.pool_startup_failed")
+            else:
+                application.state.user_pool_ready = True
+        if service_name == "index-migration-actor" and env.get("MIGRATION_DATABASE_DSN"):
+            factory = pool_factory or AsyncConnectionPool
+            application.state.migration_pool = factory(
+                conninfo=env["MIGRATION_DATABASE_DSN"],
+                min_size=1,
+                max_size=2,
+                max_waiting=2,
+                timeout=1.0,
+                reconnect_timeout=5,
+                kwargs={
+                    "connect_timeout": 1,
+                    "options": "-c statement_timeout=15000 -c lock_timeout=2000",
+                },
+                open=False,
+            )
+            try:
+                await application.state.migration_pool.open()
+                await application.state.migration_pool.wait(timeout=10)
+            except Exception:  # noqa: BLE001 - readiness must fail closed without DB detail leakage
+                application.state.migration_pool_ready = False
+                application.state.telemetry.log(logging.ERROR, "migration.pool_startup_failed")
+            else:
+                application.state.migration_pool_ready = True
         try:
             yield
         finally:
@@ -99,6 +198,13 @@ def create_app(
                                 logging.ERROR, "order.pool_shutdown_discard_failed"
                             )
                 await application.state.pool.close(timeout=5)
+            if service_name == "user-service" and application.state.user_pool is not None:
+                await application.state.user_pool.close(timeout=5)
+            if (
+                service_name == "index-migration-actor"
+                and application.state.migration_pool is not None
+            ):
+                await application.state.migration_pool.close(timeout=5)
             if application.state.owns_client and application.state.client is not None:
                 await application.state.client.aclose()
             application.state.telemetry.shutdown()
@@ -125,6 +231,14 @@ def create_app(
     app.state.order_pool_counters = {"requests": 0, "exhausted": 0}
     app.state.pool_factory = pool_factory
     app.state.trigger_result = None
+    app.state.inc003_enabled = False
+    app.state.inc003_measurements = {}
+    app.state.user_pool = None
+    app.state.user_pool_ready = False
+    app.state.user_database_required = bool(env.get("USER_DATABASE_DSN"))
+    app.state.migration_pool = None
+    app.state.migration_pool_ready = False
+    app.state.migration_database_required = bool(env.get("MIGRATION_DATABASE_DSN"))
     # This lock coordinates lifecycle operations within this service process only.
     app.state.lifecycle_lock = asyncio.Lock()
     app.state.urls = {
@@ -134,6 +248,11 @@ def create_app(
         "payco-mock": env.get("PAYCO_URL", "http://payco-mock:8000"),
         "inventory-timeout-actor": env.get(
             "INVENTORY_ACTOR_URL", "http://inventory-timeout-actor:8000"
+        ),
+        "user-service": env.get("USER_URL", "http://user-service:8000"),
+        "auth-service": env.get("AUTH_URL", "http://auth-service:8000"),
+        "index-migration-actor": env.get(
+            "MIGRATION_ACTOR_URL", "http://index-migration-actor:8000"
         ),
     }
 
@@ -186,6 +305,7 @@ def create_app(
         body: dict[str, Any] | None = None,
         scenario: str | None = None,
         control: bool = False,
+        timeout_seconds: float = 1.0,
     ) -> httpx.Response:
         base = app.state.urls[destination].rstrip("/")
         parts = urlsplit(base)
@@ -210,7 +330,7 @@ def create_app(
                     url,
                     json=body,
                     headers=headers,
-                    timeout=httpx.Timeout(1.0, connect=0.5),
+                    timeout=httpx.Timeout(timeout_seconds, connect=min(0.5, timeout_seconds)),
                 )
                 span.set_attribute("http.response.status_code", response.status_code)
                 if response.status_code >= 500:
@@ -265,9 +385,16 @@ def create_app(
     @app.get("/health/ready")
     async def readiness() -> dict[str, str]:
         dependencies = {
-            "api-gateway": ["checkout-service", "order-service", "payment-service", "payco-mock"],
+            "api-gateway": [
+                "checkout-service",
+                "order-service",
+                "payment-service",
+                "payco-mock",
+                "auth-service",
+            ],
             "checkout-service": ["payment-service", "payco-mock"],
             "order-service": ["inventory-timeout-actor"],
+            "auth-service": ["user-service"],
         }.get(service_name, [])
 
         async def healthy(destination: str) -> bool:
@@ -280,12 +407,35 @@ def create_app(
             except httpx.HTTPError:
                 return False
 
+        async def pool_ready(pool: Any) -> bool:
+            if pool is None:
+                return False
+            try:
+                conn = await pool.getconn(timeout=0.5)
+            except Exception:  # noqa: BLE001 - readiness fails closed for any pool error
+                return False
+            try:
+                await conn.execute("SELECT 1")
+            except Exception:  # noqa: BLE001 - readiness fails closed for any query error
+                return False
+            finally:
+                try:
+                    await pool.putconn(conn)
+                except Exception:  # noqa: BLE001 - a return failure must not crash readiness
+                    return False
+            return True
+
         statuses = await asyncio.gather(*(healthy(name) for name in dependencies))
-        if not all(statuses) or (
-            service_name == "order-service"
-            and app.state.order_database_required
-            and not await order_pool_healthy()
-        ):
+        ready = all(statuses)
+        if service_name == "order-service" and app.state.order_database_required:
+            ready = ready and await order_pool_healthy()
+        if service_name == "user-service" and app.state.user_database_required:
+            # The dropped index is an intentional INC-003 scenario state, so readiness
+            # proves read-only database connectivity only, never index presence.
+            ready = ready and await pool_ready(app.state.user_pool)
+        if service_name == "index-migration-actor" and app.state.migration_database_required:
+            ready = ready and await pool_ready(app.state.migration_pool)
+        if not ready:
             return JSONResponse({"status": "not_ready", "service": service_name}, status_code=503)
         return {"status": "ready", "service": service_name}
 
@@ -671,6 +821,637 @@ def create_app(
                                 logging.ERROR, "order.connection_discard_failed"
                             )
 
+    elif service_name == "user-service":
+
+        async def connection_index_present(conn: Any) -> bool:
+            async with conn.cursor() as cursor:
+                await cursor.execute(INDEX_PRESENT_SQL)
+                row = await cursor.fetchone()
+            return bool(row and row[0])
+
+        async def measure_with_connection(conn: Any) -> dict[str, Any]:
+            async with conn.cursor() as cursor:
+                await cursor.execute(PLAN_SQL, (INC003_SYNTHETIC_EMAIL,))
+                plan_row = await cursor.fetchone()
+            explain = plan_row[0] if plan_row else None
+            samples: list[float] = []
+            for _ in range(INC003_QUERY_SAMPLES):
+                started = time.perf_counter()
+                async with conn.cursor() as cursor:
+                    await cursor.execute(LOOKUP_SQL, (INC003_SYNTHETIC_EMAIL,))
+                    await cursor.fetchone()
+                samples.append((time.perf_counter() - started) * 1000)
+            return {
+                "plan": classify_plan(explain),
+                "plan_node_types": [entry["node_type"] for entry in plan_entries(explain)],
+                "explain_timing": plan_timing(explain),
+                "timing": summarize_samples(samples),
+                "index_present": await connection_index_present(conn),
+            }
+
+        async def user_measure_payload() -> dict[str, Any]:
+            if not app.state.user_database_required or app.state.user_pool is None:
+                raise DemoDatabaseUnavailable
+            conn = await app.state.user_pool.getconn(timeout=0.5)
+            try:
+                return await measure_with_connection(conn)
+            finally:
+                await app.state.user_pool.putconn(conn)
+
+        async def user_index_present_now() -> bool:
+            if not app.state.user_database_required or app.state.user_pool is None:
+                raise DemoDatabaseUnavailable
+            conn = await app.state.user_pool.getconn(timeout=0.5)
+            try:
+                return await connection_index_present(conn)
+            finally:
+                await app.state.user_pool.putconn(conn)
+
+        def record_inc003_measurement(label: str, measured: dict[str, Any]) -> None:
+            timing = measured["timing"]
+            plan = measured["plan"]
+            app.state.telemetry.db_query_duration.record(
+                timing["median_ms"],
+                {
+                    "nexus.case_id": "INC-003",
+                    "nexus.query": "select_by_email",
+                    "nexus.measurement": label,
+                    "service.name": service_name,
+                    "nexus.provenance": "actual_harness_measurement",
+                },
+            )
+            if label == "baseline":
+                app.state.telemetry.fixture_query_latency.record(
+                    5.0,
+                    {
+                        "nexus.case_id": "INC-003",
+                        "nexus.evidence_id": "ev-001-metric-query-latency",
+                        "nexus.measurement": "fixture_p99_before",
+                        "nexus.provenance": "fixture_compatible_modeled_value",
+                    },
+                )
+                app.state.telemetry.log(
+                    logging.INFO,
+                    "user.query_baseline_observed",
+                    case_id="INC-003",
+                    evidence_id="ev-005-baseline-query-perf",
+                    query_name="select_by_email",
+                    plan=plan,
+                    actual_median_ms=round(timing["median_ms"], 3),
+                    fixture_measurement="fixture_p99_before",
+                    fixture_p50_ms=3,
+                    fixture_p95_ms=8,
+                    fixture_p99_ms=12,
+                    fixture_window_start="2024-01-10T09:00:00Z",
+                    fixture_window_end="2024-01-17T09:00:00Z",
+                    provenance="derived_fixture_calculation_with_actual_harness_measurement",
+                )
+                return
+            app.state.telemetry.fixture_query_latency.record(
+                30000.0,
+                {
+                    "nexus.case_id": "INC-003",
+                    "nexus.evidence_id": "ev-001-metric-query-latency",
+                    "nexus.measurement": "fixture_p99_after",
+                    "nexus.provenance": "fixture_logical_value",
+                },
+            )
+            app.state.telemetry.log(
+                logging.WARNING,
+                "user.slow_query_observed",
+                case_id="INC-003",
+                evidence_ids="ev-001-metric-query-latency,ev-002-log-slow-query",
+                query_name="select_by_email",
+                plan=plan,
+                plan_node_types=", ".join(measured["plan_node_types"]),
+                index_name=INC003_INDEX_NAME,
+                index_present=measured["index_present"],
+                harness_rows=INC003_HARNESS_ROWS,
+                fixture_rows=INC003_FIXTURE_ROWS,
+                actual_query_duration_ms=round(timing["median_ms"], 3),
+                fixture_event_time="2024-01-17T09:02:00Z",
+                fixture_collection_time="2024-01-17T09:15:00Z",
+                provenance="synthetic_runtime_observation",
+            )
+
+        async def probe_statement_denied(conn: Any, statement: str) -> bool:
+            """Prove a privilege denial by attempting the statement in a forced rollback."""
+            try:
+                async with conn.transaction(force_rollback=True):
+                    await conn.execute(statement)
+            except Exception:  # noqa: BLE001 - a privilege denial is the expected outcome
+                return True
+            return False
+
+        @app.post("/api/v1/users/lookup")
+        async def user_lookup(request: Request) -> JSONResponse:
+            payload = await request.json()
+            email = payload.get("email")
+            if not valid_demo_email(email):
+                return JSONResponse({"error": "invalid_lookup_request"}, status_code=400)
+            if not app.state.user_database_required or app.state.user_pool is None:
+                return JSONResponse({"error": "user_unavailable"}, status_code=503)
+            scenario = request.headers.get("x-nexus-scenario", "none")
+            try:
+                conn = await app.state.user_pool.getconn(timeout=0.5)
+            except Exception:  # noqa: BLE001 - acquisition failure stays generic
+                app.state.telemetry.log(
+                    logging.ERROR, "user.pool_acquisition_failed", case_id=scenario
+                )
+                return JSONResponse({"error": "user_unavailable"}, status_code=503)
+            try:
+                async with conn.cursor() as cursor:
+                    await cursor.execute(LOOKUP_SQL, (email,))
+                    row = await cursor.fetchone()
+                if row is None:
+                    app.state.telemetry.log(logging.INFO, "user.lookup_not_found", case_id=scenario)
+                    return JSONResponse({"error": "user_not_found"}, status_code=404)
+                plan = INDEX_PLAN
+                duration_ms = 0.0
+                if app.state.inc003_enabled:
+                    measured = await measure_with_connection(conn)
+                    plan = measured["plan"]
+                    duration_ms = measured["timing"]["median_ms"]
+                    app.state.inc003_measurements["degraded"] = measured
+                    record_inc003_measurement("degraded", measured)
+                    # Bounded synthetic amplification: the real sequential scan of the
+                    # reduced dataset is milliseconds, so the fixture's 30 s downstream
+                    # impact is modelled with an explicit harness delay.
+                    await asyncio.sleep(INC003_AMPLIFICATION_SECONDS)
+                app.state.telemetry.log(
+                    logging.INFO, "user.lookup_succeeded", case_id=scenario, plan=plan
+                )
+                return JSONResponse(
+                    {
+                        "service": service_name,
+                        "user_ref": str(row[0]),
+                        "plan": plan,
+                        "query_duration_ms": round(duration_ms, 3),
+                    }
+                )
+            except PlanShapeError:
+                app.state.telemetry.log(logging.ERROR, "user.plan_unavailable", case_id=scenario)
+                return JSONResponse({"error": "user_unavailable"}, status_code=503)
+            except Exception:  # noqa: BLE001 - keep internal failures generic at the boundary
+                app.state.telemetry.log(logging.ERROR, "user.lookup_failed", case_id=scenario)
+                return JSONResponse({"error": "user_unavailable"}, status_code=503)
+            finally:
+                try:
+                    await app.state.user_pool.putconn(conn)
+                except Exception:  # noqa: BLE001 - do not replace the safe response
+                    app.state.telemetry.log(logging.ERROR, "user.connection_return_failed")
+
+        @app.post("/__internal__/query/measure")
+        async def query_measure(
+            payload: dict[str, Any], authorization: str | None = Header(default=None)
+        ) -> JSONResponse:
+            if not authorized(authorization):
+                return JSONResponse({"error": "demo_control_not_authorized"}, status_code=403)
+            label = payload.get("label", "baseline")
+            if label not in {"baseline", "degraded"}:
+                return JSONResponse({"error": "unsupported_measurement_label"}, status_code=400)
+            try:
+                measured = await user_measure_payload()
+            except PlanShapeError:
+                app.state.telemetry.log(logging.ERROR, "user.plan_unavailable", case_id="INC-003")
+                return JSONResponse({"error": "plan_unavailable"}, status_code=502)
+            except Exception:  # noqa: BLE001 - measurement failure stays generic
+                app.state.telemetry.log(logging.ERROR, "user.measure_failed", case_id="INC-003")
+                return JSONResponse({"error": "user_unavailable"}, status_code=503)
+            app.state.inc003_measurements[label] = measured
+            record_inc003_measurement(label, measured)
+            return JSONResponse(
+                {
+                    "service": service_name,
+                    "label": label,
+                    "plan": measured["plan"],
+                    "plan_node_types": measured["plan_node_types"],
+                    "index_present": measured["index_present"],
+                    "timing": measured["timing"],
+                    "explain_timing": measured["explain_timing"],
+                    "harness_rows": INC003_HARNESS_ROWS,
+                    "fixture_rows": INC003_FIXTURE_ROWS,
+                    "index_name": INC003_INDEX_NAME,
+                }
+            )
+
+        @app.get("/__internal__/query/plan")
+        async def query_plan(authorization: str | None = Header(default=None)) -> JSONResponse:
+            if not authorized(authorization):
+                return JSONResponse({"error": "demo_control_not_authorized"}, status_code=403)
+            try:
+                measured = await user_measure_payload()
+            except PlanShapeError:
+                return JSONResponse({"error": "plan_unavailable"}, status_code=502)
+            except Exception:  # noqa: BLE001 - plan check failure stays generic
+                return JSONResponse({"error": "user_unavailable"}, status_code=503)
+            return JSONResponse(
+                {
+                    "plan": measured["plan"],
+                    "plan_node_types": measured["plan_node_types"],
+                    "index_present": measured["index_present"],
+                }
+            )
+
+        @app.get("/__internal__/query/status")
+        async def query_status(
+            authorization: str | None = Header(default=None),
+        ) -> JSONResponse:
+            if not authorized(authorization):
+                return JSONResponse({"error": "demo_control_not_authorized"}, status_code=403)
+            try:
+                present = await user_index_present_now()
+            except Exception:  # noqa: BLE001 - status reporting stays generic
+                return JSONResponse({"error": "user_unavailable"}, status_code=503)
+            measurements = {
+                label: {
+                    "plan": measured["plan"],
+                    "index_present": measured["index_present"],
+                    "median_ms": round(measured["timing"]["median_ms"], 3),
+                    "sample_count": int(measured["timing"]["count"]),
+                }
+                for label, measured in app.state.inc003_measurements.items()
+            }
+            return JSONResponse(
+                {
+                    "service": service_name,
+                    "scenario_enabled": app.state.inc003_enabled,
+                    "index_name": INC003_INDEX_NAME,
+                    "index_present": present,
+                    "measurements": measurements,
+                    "harness_rows": INC003_HARNESS_ROWS,
+                    "fixture_rows": INC003_FIXTURE_ROWS,
+                    "samples_per_measurement": INC003_QUERY_SAMPLES,
+                }
+            )
+
+        @app.get("/__internal__/role-status")
+        async def role_status(authorization: str | None = Header(default=None)) -> JSONResponse:
+            if not authorized(authorization):
+                return JSONResponse({"error": "demo_control_not_authorized"}, status_code=403)
+            if not app.state.user_database_required or app.state.user_pool is None:
+                return JSONResponse({"error": "user_unavailable"}, status_code=503)
+            try:
+                conn = await app.state.user_pool.getconn(timeout=0.5)
+            except Exception:  # noqa: BLE001 - acquisition failure stays generic
+                return JSONResponse({"error": "user_unavailable"}, status_code=503)
+            try:
+                async with conn.cursor() as cursor:
+                    await cursor.execute(
+                        "SELECT current_user, rolsuper, rolcreatedb, rolcreaterole "
+                        "FROM pg_roles WHERE rolname = current_user"
+                    )
+                    role_row = await cursor.fetchone()
+                async with conn.cursor() as cursor:
+                    await cursor.execute(
+                        "SELECT has_table_privilege(current_user, 'public.users', 'SELECT'), "
+                        "has_table_privilege(current_user, 'public.users', 'INSERT'), "
+                        "has_table_privilege(current_user, 'public.users', 'UPDATE'), "
+                        "has_table_privilege(current_user, 'public.users', 'DELETE')"
+                    )
+                    privilege_row = await cursor.fetchone()
+                drop_denied = await probe_statement_denied(conn, READER_DROP_PROBE_SQL)
+                insert_denied = await probe_statement_denied(conn, INSERT_PROBE_SQL)
+            except Exception:  # noqa: BLE001 - self-check failure stays generic
+                return JSONResponse({"error": "role_check_failed"}, status_code=502)
+            finally:
+                try:
+                    await app.state.user_pool.putconn(conn)
+                except Exception:  # noqa: BLE001 - do not replace the safe response
+                    app.state.telemetry.log(logging.ERROR, "user.connection_return_failed")
+            if role_row is None or privilege_row is None:
+                return JSONResponse({"error": "role_check_failed"}, status_code=502)
+            return JSONResponse(
+                {
+                    "service": service_name,
+                    "role": str(role_row[0]),
+                    "superuser": bool(role_row[1]),
+                    "create_db": bool(role_row[2]),
+                    "create_role": bool(role_row[3]),
+                    "select_allowed": bool(privilege_row[0]),
+                    "insert_allowed": bool(privilege_row[1]),
+                    "update_allowed": bool(privilege_row[2]),
+                    "delete_allowed": bool(privilege_row[3]),
+                    "drop_index_denied": drop_denied,
+                    "insert_denied": insert_denied,
+                    "probe_rolled_back": True,
+                }
+            )
+
+    elif service_name == "auth-service":
+
+        @app.post("/api/v1/login")
+        async def login(request: Request) -> JSONResponse:
+            payload = await request.json()
+            email = payload.get("email")
+            if not valid_demo_email(email):
+                return JSONResponse({"error": "invalid_login_request"}, status_code=400)
+            scenario = request.headers.get("x-nexus-scenario", "none")
+            try:
+                response = await remote_request(
+                    "user-service",
+                    "POST",
+                    "/api/v1/users/lookup",
+                    body={"email": email},
+                    scenario=None if scenario == "none" else scenario,
+                    timeout_seconds=INC003_AUTH_TIMEOUT_MS / 1000,
+                )
+            except httpx.TimeoutException:
+                app.state.telemetry.log(
+                    logging.WARNING,
+                    "auth.downstream_timeout",
+                    case_id=scenario,
+                    downstream_service="user-service",
+                    client_timeout_ms=INC003_AUTH_TIMEOUT_MS,
+                    provenance="observed_client_timeout_with_synthetic_bound",
+                )
+                app.state.telemetry.auth_timeouts.add(
+                    1,
+                    {
+                        "nexus.case_id": scenario,
+                        "nexus.downstream_service": "user-service",
+                        "nexus.provenance": "observed_client_timeout",
+                    },
+                )
+                return JSONResponse(
+                    {
+                        "error": "user_service_timeout",
+                        "service": service_name,
+                        "downstream_service": "user-service",
+                        "timeout_ms": INC003_AUTH_TIMEOUT_MS,
+                        "provenance": "synthetic_harness_timeout_bound",
+                    },
+                    status_code=504,
+                )
+            except httpx.HTTPError:
+                app.state.telemetry.log(
+                    logging.ERROR,
+                    "auth.downstream_unavailable",
+                    case_id=scenario,
+                    downstream_service="user-service",
+                )
+                return JSONResponse(
+                    {"error": "user_service_unavailable", "service": service_name},
+                    status_code=502,
+                )
+            if response.status_code == 404:
+                return JSONResponse(
+                    {"error": "invalid_credentials", "service": service_name}, status_code=401
+                )
+            if response.status_code != 200:
+                return JSONResponse(
+                    {"error": "user_service_unavailable", "service": service_name},
+                    status_code=502,
+                )
+            app.state.telemetry.log(
+                logging.INFO,
+                "auth.login_completed",
+                case_id=scenario,
+                downstream_service="user-service",
+            )
+            return JSONResponse(
+                {
+                    "status": "authenticated",
+                    "service": service_name,
+                    "user_ref": response.json().get("user_ref"),
+                }
+            )
+
+    elif service_name == "index-migration-actor":
+
+        async def migration_probe_denied(conn: Any, statement: str) -> bool:
+            """Prove a privilege denial by attempting the statement in a forced rollback.
+
+            Returns True only when the statement is rejected with an
+            insufficient-privilege / permission-denied error.  Other errors
+            (connection, syntax, etc.) are re-raised so they are not
+            mistaken for a successful privilege probe.
+            """
+            try:
+                async with conn.transaction(force_rollback=True):
+                    await conn.execute(statement)
+            except Exception as exc:
+                message = str(exc).lower()
+                if (
+                    isinstance(exc, PermissionError)
+                    or "permission denied" in message
+                    or "insufficient privilege" in message
+                    or "must be owner" in message
+                ):
+                    return True
+                raise
+            return False
+
+        async def migration_status_payload() -> dict[str, Any]:
+            conn = await app.state.migration_pool.getconn(timeout=1.0)
+            try:
+                async with conn.cursor() as cursor:
+                    await cursor.execute(INDEX_PRESENT_SQL)
+                    index_row = await cursor.fetchone()
+                async with conn.cursor() as cursor:
+                    await cursor.execute(
+                        "SELECT pg_get_userbyid(relowner) FROM pg_class "
+                        "WHERE oid = 'public.users'::regclass"
+                    )
+                    owner_row = await cursor.fetchone()
+            finally:
+                await app.state.migration_pool.putconn(conn)
+            return {
+                "service": service_name,
+                "index_name": INC003_INDEX_NAME,
+                "index_present": bool(index_row and index_row[0]),
+                "table": "public.users",
+                "table_owner": str(owner_row[0]) if owner_row else "",
+            }
+
+        @app.get("/__internal__/migration/status")
+        async def migration_status(
+            authorization: str | None = Header(default=None),
+        ) -> JSONResponse:
+            if not authorized(authorization):
+                return JSONResponse({"error": "demo_control_not_authorized"}, status_code=403)
+            try:
+                return JSONResponse(await migration_status_payload())
+            except Exception:  # noqa: BLE001 - status reporting stays generic
+                return JSONResponse({"error": "migration_unavailable"}, status_code=503)
+
+        @app.post("/__internal__/migration/drop-index")
+        async def migration_drop(authorization: str | None = Header(default=None)) -> JSONResponse:
+            if not authorized(authorization):
+                return JSONResponse({"error": "demo_control_not_authorized"}, status_code=403)
+            try:
+                before = await migration_status_payload()
+                async with app.state.migration_pool.connection(timeout=1.0) as conn:
+                    if before["index_present"]:
+                        await conn.execute(DROP_INDEX_SQL)
+                after = await migration_status_payload()
+            except Exception:  # noqa: BLE001 - migration failure stays generic
+                app.state.telemetry.log(
+                    logging.ERROR, "migration.index_drop_failed", case_id="INC-003"
+                )
+                return JSONResponse({"error": "index_drop_failed"}, status_code=502)
+            app.state.telemetry.log(
+                logging.INFO,
+                "migration.index_dropped",
+                case_id="INC-003",
+                evidence_ids="ev-003-deployment-migration,ev-004-commit-migration",
+                change_id="chg-001-deploy-migration-drop-index",
+                index_name=INC003_INDEX_NAME,
+                dropped=bool(before["index_present"]),
+                provenance="synthetic_fixture_observation_with_real_ddl",
+            )
+            return JSONResponse(
+                {
+                    "service": service_name,
+                    "index_name": INC003_INDEX_NAME,
+                    "dropped": bool(before["index_present"]),
+                    "index_present": bool(after["index_present"]),
+                }
+            )
+
+        @app.post("/__internal__/migration/restore-index")
+        async def migration_restore(
+            authorization: str | None = Header(default=None),
+        ) -> JSONResponse:
+            if not authorized(authorization):
+                return JSONResponse({"error": "demo_control_not_authorized"}, status_code=403)
+            try:
+                before = await migration_status_payload()
+                async with app.state.migration_pool.connection(timeout=1.0) as conn:
+                    await conn.execute(CREATE_INDEX_SQL)
+                    await conn.execute(ANALYZE_SQL)
+                after = await migration_status_payload()
+            except Exception:  # noqa: BLE001 - migration failure stays generic
+                app.state.telemetry.log(
+                    logging.ERROR, "migration.index_restore_failed", case_id="INC-003"
+                )
+                return JSONResponse({"error": "index_restore_failed"}, status_code=502)
+            app.state.telemetry.log(
+                logging.INFO,
+                "migration.index_restored",
+                case_id="INC-003",
+                index_name=INC003_INDEX_NAME,
+                index_created=not bool(before["index_present"]),
+                analyzed=True,
+                provenance="synthetic_harness_reset_with_real_ddl",
+            )
+            return JSONResponse(
+                {
+                    "service": service_name,
+                    "index_name": INC003_INDEX_NAME,
+                    "created": not bool(before["index_present"]),
+                    "index_present": bool(after["index_present"]),
+                    "analyzed": True,
+                }
+            )
+
+        @app.get("/__internal__/role-status")
+        async def migration_role_status(
+            authorization: str | None = Header(default=None),
+        ) -> JSONResponse:
+            if not authorized(authorization):
+                return JSONResponse({"error": "demo_control_not_authorized"}, status_code=403)
+            try:
+                conn = await app.state.migration_pool.getconn(timeout=1.0)
+            except Exception:  # noqa: BLE001 - acquisition failure stays generic
+                return JSONResponse({"error": "migration_unavailable"}, status_code=503)
+            try:
+                async with conn.cursor() as cursor:
+                    await cursor.execute(
+                        "SELECT current_user, rolsuper, rolcreatedb, rolcreaterole "
+                        "FROM pg_roles WHERE rolname = current_user"
+                    )
+                    role_row = await cursor.fetchone()
+                async with conn.cursor() as cursor:
+                    await cursor.execute(
+                        "SELECT pg_get_userbyid(datdba) FROM pg_database "
+                        "WHERE datname = current_database()"
+                    )
+                    database_row = await cursor.fetchone()
+                async with conn.cursor() as cursor:
+                    await cursor.execute(
+                        "SELECT relname FROM pg_class c JOIN pg_namespace n "
+                        "ON n.oid = c.relnamespace WHERE n.nspname = 'public' "
+                        "AND c.relkind IN ('r', 'i') "
+                        "AND pg_get_userbyid(c.relowner) = current_user ORDER BY relname"
+                    )
+                    owned_rows = await cursor.fetchall()
+                async with conn.cursor() as cursor:
+                    await cursor.execute(
+                        "SELECT has_table_privilege(current_user, 'public.users', 'SELECT'), "
+                        "has_table_privilege(current_user, 'public.users', 'INSERT'), "
+                        "has_table_privilege(current_user, 'public.users', 'UPDATE'), "
+                        "has_table_privilege(current_user, 'public.users', 'DELETE'), "
+                        "has_table_privilege(current_user, 'public.users', 'MAINTAIN'), "
+                        "has_function_privilege(current_user, "
+                        "'public.nexus_inc003_drop_users_email_index()', 'EXECUTE'), "
+                        "has_function_privilege(current_user, "
+                        "'public.nexus_inc003_restore_users_email_index()', 'EXECUTE'), "
+                        "has_function_privilege(current_user, "
+                        "'public.nexus_inc003_analyze_users()', 'EXECUTE'), "
+                        "has_schema_privilege(current_user, 'public', 'CREATE')"
+                    )
+                    privilege_row = await cursor.fetchone()
+                drop_table_denied = await migration_probe_denied(conn, "DROP TABLE public.users")
+                select_denied = await migration_probe_denied(
+                    conn, "SELECT count(*) FROM public.users"
+                )
+                insert_denied = await migration_probe_denied(
+                    conn, "INSERT INTO public.users (email) VALUES ('probe@example.invalid')"
+                )
+                update_denied = await migration_probe_denied(
+                    conn, "UPDATE public.users SET email = email WHERE false"
+                )
+                delete_denied = await migration_probe_denied(
+                    conn, "DELETE FROM public.users WHERE false"
+                )
+                create_table_denied = await migration_probe_denied(
+                    conn, "CREATE TABLE public.probe_table (id int)"
+                )
+                unrelated_ddl_denied = await migration_probe_denied(
+                    conn, "CREATE INDEX public.unrelated_idx ON public.users (email)"
+                )
+            except Exception:  # noqa: BLE001 - self-check failure stays generic
+                return JSONResponse({"error": "role_check_failed"}, status_code=502)
+            finally:
+                try:
+                    await app.state.migration_pool.putconn(conn)
+                except Exception:  # noqa: BLE001 - do not replace the safe response
+                    app.state.telemetry.log(logging.ERROR, "migration.connection_return_failed")
+            if role_row is None or database_row is None or privilege_row is None:
+                return JSONResponse({"error": "role_check_failed"}, status_code=502)
+            role = str(role_row[0])
+            database_owner = str(database_row[0])
+            return JSONResponse(
+                {
+                    "service": service_name,
+                    "role": role,
+                    "superuser": bool(role_row[1]),
+                    "create_db": bool(role_row[2]),
+                    "create_role": bool(role_row[3]),
+                    "database_owner": database_owner,
+                    "owns_database": database_owner == role,
+                    "owned_relations": sorted(str(row[0]) for row in owned_rows),
+                    "select_allowed": bool(privilege_row[0]),
+                    "insert_allowed": bool(privilege_row[1]),
+                    "update_allowed": bool(privilege_row[2]),
+                    "delete_allowed": bool(privilege_row[3]),
+                    "maintain_allowed": bool(privilege_row[4]),
+                    "drop_index_function_allowed": bool(privilege_row[5]),
+                    "restore_index_function_allowed": bool(privilege_row[6]),
+                    "analyze_index_function_allowed": bool(privilege_row[7]),
+                    "schema_create_allowed": bool(privilege_row[8]),
+                    "drop_table_denied": drop_table_denied,
+                    "select_denied": select_denied,
+                    "insert_denied": insert_denied,
+                    "update_denied": update_denied,
+                    "delete_denied": delete_denied,
+                    "create_table_denied": create_table_denied,
+                    "unrelated_ddl_denied": unrelated_ddl_denied,
+                    "probe_rolled_back": True,
+                }
+            )
+
     if service_name == "api-gateway":
 
         @app.get("/__demo__/status")
@@ -710,15 +1491,373 @@ def create_app(
                 status_code=response.status_code,
             )
 
+        @app.get("/__demo__/inc003/status")
+        async def inc003_status(authorization: str | None = Header(default=None)) -> JSONResponse:
+            if not authorized(authorization):
+                return JSONResponse({"error": "demo_control_not_authorized"}, status_code=403)
+            try:
+                return JSONResponse(await inc003_status_payload())
+            except (ControlRejected, httpx.HTTPError):
+                return JSONResponse({"error": "inc003_status_unavailable"}, status_code=502)
+
+        def finalize_trigger(case_id: str, payload: dict[str, Any]) -> JSONResponse:
+            result = payload | {"duplicate_request": False}
+            app.state.active_scenario = case_id
+            app.state.trigger_result = result
+            return JSONResponse(result)
+
+        async def inc003_status_payload() -> dict[str, Any]:
+            status_response = await remote_request(
+                "user-service",
+                "GET",
+                "/__internal__/query/status",
+                control=True,
+                timeout_seconds=5.0,
+            )
+            plan_response = await remote_request(
+                "user-service",
+                "GET",
+                "/__internal__/query/plan",
+                control=True,
+                timeout_seconds=30.0,
+            )
+            migration_response = await remote_request(
+                "index-migration-actor",
+                "GET",
+                "/__internal__/migration/status",
+                control=True,
+                timeout_seconds=5.0,
+            )
+            if status_response.status_code != 200 or plan_response.status_code != 200:
+                raise ControlRejected("user-service")
+            if migration_response.status_code != 200:
+                raise ControlRejected("index-migration-actor")
+            status_body = status_response.json()
+            plan_body = plan_response.json()
+            migration_body = migration_response.json()
+            return {
+                "case_id": "INC-003",
+                "index_name": INC003_INDEX_NAME,
+                "scenario_enabled": bool(status_body.get("scenario_enabled")),
+                "index_present": bool(plan_body.get("index_present")),
+                "plan": plan_body.get("plan"),
+                "plan_node_types": plan_body.get("plan_node_types", []),
+                "measurements": status_body.get("measurements", {}),
+                "harness_rows": status_body.get("harness_rows"),
+                "fixture_rows": status_body.get("fixture_rows"),
+                "samples_per_measurement": status_body.get("samples_per_measurement"),
+                "table_owner": migration_body.get("table_owner"),
+                "migration_index_present": bool(migration_body.get("index_present")),
+            }
+
+        async def restore_inc003_index() -> dict[str, Any]:
+            response = await remote_request(
+                "index-migration-actor",
+                "POST",
+                "/__internal__/migration/restore-index",
+                control=True,
+                timeout_seconds=60.0,
+            )
+            if response.status_code != 200:
+                raise ControlRejected("index-migration-actor")
+            return response.json()
+
+        async def execute_inc003_trigger() -> JSONResponse:
+            completed: list[str] = []
+            failed: list[str] = []
+            dropped = False
+
+            async def restore_after_failure() -> None:
+                nonlocal dropped
+                # Determine actual index state by querying migration status.
+                # Never rely solely on the local dropped flag or HTTP response.
+                index_absent = True  # assume potentially committed
+                status_established = False
+                try:
+                    status = await remote_request(
+                        "index-migration-actor",
+                        "GET",
+                        "/__internal__/migration/status",
+                        control=True,
+                        timeout_seconds=5.0,
+                    )
+                    if status.status_code == 200:
+                        status_established = True
+                        index_absent = not status.json().get("index_present", True)
+                    else:
+                        failed.append("index-migration-actor:index-status")
+                except httpx.HTTPError:
+                    failed.append("index-migration-actor:index-status")
+
+                if not index_absent:
+                    # Index is present; nothing to restore.
+                    dropped = False
+                    return
+
+                # When status could not be established, record recovery failure
+                # but still attempt restoration (drop treated as potentially committed).
+                if not status_established and "index-migration-actor:index-status" not in failed:
+                    failed.append("index-migration-actor:index-status")
+
+                dropped = True
+                # Disable user-service and auth-service; track outcomes.
+                # Only record failures for services not already in the failed list.
+                try:
+                    disabled, disable_failed = await apply_controls(
+                        ["user-service", "auth-service"], None
+                    )
+                    for d in disabled:
+                        if d not in completed:
+                            completed.append(d)
+                    for f in disable_failed:
+                        if f not in failed:
+                            failed.append(f)
+                except Exception:  # noqa: BLE001
+                    if "user-service" not in failed:
+                        failed.append("user-service:restore-disable")
+                    if "auth-service" not in failed:
+                        failed.append("auth-service:restore-disable")
+
+                # Attempt index restoration; track outcome.
+                try:
+                    restore = await restore_inc003_index()
+                    if restore.get("index_present") is True:
+                        completed.append("index-migration-actor:restore")
+                    else:
+                        failed.append("index-migration-actor:restore")
+                except (ControlRejected, httpx.HTTPError):
+                    failed.append("index-migration-actor:restore")
+                    app.state.telemetry.log(
+                        logging.ERROR, "migration.failed_trigger_restore_failed", case_id="INC-003"
+                    )
+
+            # 1. Capture the real baseline plan while the index is known to exist.
+            try:
+                baseline_response = await remote_request(
+                    "user-service",
+                    "POST",
+                    "/__internal__/query/measure",
+                    body={"label": "baseline"},
+                    control=True,
+                    timeout_seconds=30.0,
+                )
+            except httpx.HTTPError:
+                failed.append("user-service:baseline")
+                return control_failure("INC-003", completed, failed)
+            if baseline_response.status_code != 200:
+                failed.append("user-service:baseline")
+                return control_failure("INC-003", completed, failed)
+            baseline = baseline_response.json()
+            if baseline.get("plan") != INDEX_PLAN or baseline.get("index_present") is not True:
+                failed.append("user-service:baseline-plan")
+                return control_failure("INC-003", completed, failed)
+            completed.append("user-service:baseline-plan")
+
+            # 2. Verify the index exists before the migration runs.
+            try:
+                before = await remote_request(
+                    "index-migration-actor",
+                    "GET",
+                    "/__internal__/migration/status",
+                    control=True,
+                    timeout_seconds=5.0,
+                )
+            except httpx.HTTPError:
+                failed.append("index-migration-actor:index-present")
+                return control_failure("INC-003", completed, failed)
+            if before.status_code != 200 or before.json().get("index_present") is not True:
+                failed.append("index-migration-actor:index-present")
+                return control_failure("INC-003", completed, failed)
+            completed.append("index-migration-actor:index-present")
+
+            # 3. Drop the index through the private migration controller only.
+            try:
+                drop = await remote_request(
+                    "index-migration-actor",
+                    "POST",
+                    "/__internal__/migration/drop-index",
+                    control=True,
+                    timeout_seconds=30.0,
+                )
+            except httpx.HTTPError:
+                failed.append("index-migration-actor:drop")
+                await restore_after_failure()
+                return control_failure("INC-003", completed, failed)
+            if drop.status_code != 200:
+                failed.append("index-migration-actor:drop")
+                await restore_after_failure()
+                return control_failure("INC-003", completed, failed)
+            drop_body = drop.json()
+            dropped = bool(drop_body.get("dropped"))
+            if not dropped or drop_body.get("index_present") is not False:
+                failed.append("index-migration-actor:drop")
+                return control_failure("INC-003", completed, failed)
+            completed.append("index-migration-actor:drop")
+
+            # 4. Verify the index is absent after the migration.
+            try:
+                after = await remote_request(
+                    "index-migration-actor",
+                    "GET",
+                    "/__internal__/migration/status",
+                    control=True,
+                    timeout_seconds=5.0,
+                )
+            except httpx.HTTPError:
+                failed.append("index-migration-actor:index-absent")
+                await restore_after_failure()
+                return control_failure("INC-003", completed, failed)
+            if after.status_code != 200 or after.json().get("index_present") is not False:
+                failed.append("index-migration-actor:index-absent")
+                await restore_after_failure()
+                return control_failure("INC-003", completed, failed)
+            completed.append("index-migration-actor:index-absent")
+
+            # 5. Enable observable downstream behavior in the user and auth processes.
+            enabled, enable_failed = await apply_controls(
+                ["user-service", "auth-service"], "INC-003"
+            )
+            completed.extend(enabled)
+            if enable_failed:
+                failed.extend(enable_failed)
+                await restore_after_failure()
+                return control_failure("INC-003", completed, failed)
+
+            # 6. Emit the synthetic change observations from the fixture metadata.
+            app.state.telemetry.log(
+                logging.INFO,
+                "scenario.synthetic_change_observation",
+                case_id="INC-003",
+                evidence_ids="ev-003-deployment-migration,ev-004-commit-migration",
+                change_id="chg-001-deploy-migration-drop-index",
+                change_type="deployment",
+                fixture_commit_reference="mno345pqr678",
+                deployment_id="deploy-791",
+                service_id="svc-004-user",
+                downstream_service_id="svc-005-auth",
+                service_name="user-service",
+                downstream_service_name="auth-service",
+                index_name=INC003_INDEX_NAME,
+                occurred_at="2024-01-17T08:45:00Z",
+                commit_occurred_at="2024-01-16T14:00:00Z",
+                deployed_by="ci-bot",
+                provenance="synthetic_fixture_observation_not_provider_data",
+            )
+
+            # 7. Report the completed and failed components with the measured baseline.
+            return finalize_trigger(
+                "INC-003",
+                {
+                    "case_id": "INC-003",
+                    "triggered": True,
+                    "fault_service": "user-service",
+                    "downstream_service": "auth-service",
+                    "service_id": "svc-004-user",
+                    "downstream_service_id": "svc-005-auth",
+                    "index_name": INC003_INDEX_NAME,
+                    "change_id": "chg-001-deploy-migration-drop-index",
+                    "deployment_id": "deploy-791",
+                    "commit_sha": "mno345pqr678",
+                    "baseline_plan": baseline.get("plan"),
+                    "index_present_after_drop": False,
+                    "harness_rows": baseline.get("harness_rows"),
+                    "fixture_rows": baseline.get("fixture_rows"),
+                    "completed_components": completed,
+                    "failed_components": failed,
+                    "provenance": "synthetic_harness_assumptions",
+                },
+            )
+
+        async def reset_inc003() -> tuple[list[str], list[str]]:
+            """Disable behavior, restore the index, prove a healthy plan, clear and verify state.
+
+            Always attempts every independent cleanup action even when one fails.
+            Restoration is attempted regardless of whether disabling services succeeds.
+            """
+            completed: list[str] = []
+            failed: list[str] = []
+
+            # 1. Disable user-service and auth-service; accumulate outcomes.
+            disabled, disable_failed = await apply_controls(["user-service", "auth-service"], None)
+            completed.extend(disabled)
+            failed.extend(disable_failed)
+
+            # 2. Always attempt index restoration, regardless of disable outcome.
+            try:
+                restore = await restore_inc003_index()
+            except (ControlRejected, httpx.HTTPError):
+                restore = None
+                failed.append("index-migration-actor:restore")
+            if restore is not None:
+                if restore.get("index_present") is not True:
+                    failed.append("index-migration-actor:restore")
+                else:
+                    completed.append("index-migration-actor:restore")
+
+            # 3. Verify index presence via a subsequent migration status query.
+            # When status cannot be established, report failure but still attempt restoration.
+            try:
+                status = await remote_request(
+                    "index-migration-actor",
+                    "GET",
+                    "/__internal__/migration/status",
+                    control=True,
+                    timeout_seconds=5.0,
+                )
+            except httpx.HTTPError:
+                status = None
+            if (
+                status is None
+                or status.status_code != 200
+                or status.json().get("index_present") is not True
+            ):
+                failed.append("index-migration-actor:index-present")
+            else:
+                completed.append("index-migration-actor:index-present")
+
+            # 4. Verify a healthy idx_users_email query plan.
+            try:
+                plan_response = await remote_request(
+                    "user-service",
+                    "GET",
+                    "/__internal__/query/plan",
+                    control=True,
+                    timeout_seconds=30.0,
+                )
+            except httpx.HTTPError:
+                plan_response = None
+            if (
+                plan_response is None
+                or plan_response.status_code != 200
+                or plan_response.json().get("plan") != INDEX_PLAN
+                or plan_response.json().get("index_present") is not True
+            ):
+                failed.append("user-service:healthy-plan")
+            else:
+                completed.append("user-service:healthy-plan")
+
+            # 5. Independent health checks for user-service and auth-service.
+            for destination in ("user-service", "auth-service"):
+                try:
+                    health = await remote_request(
+                        destination, "GET", "/health/ready", timeout_seconds=5.0
+                    )
+                except httpx.HTTPError:
+                    failed.append(f"{destination}:health")
+                    continue
+                if health.status_code != 200:
+                    failed.append(f"{destination}:health")
+                else:
+                    completed.append(f"{destination}:health")
+
+            return completed, failed
+
         async def execute_trigger(case_id: str) -> JSONResponse:
             if app.state.active_scenario == case_id and app.state.trigger_result is not None:
                 return JSONResponse(app.state.trigger_result | {"duplicate_request": True})
 
             def triggered(payload: dict[str, Any]) -> JSONResponse:
-                result = payload | {"duplicate_request": False}
-                app.state.active_scenario = case_id
-                app.state.trigger_result = result
-                return JSONResponse(result)
+                return finalize_trigger(case_id, payload)
 
             if case_id == "INC-001":
                 completed, failed = await apply_controls(["payment-service"], case_id)
@@ -818,6 +1957,8 @@ def create_app(
                         "provenance": "synthetic_harness_assumptions",
                     }
                 )
+            if case_id == "INC-003":
+                return await execute_inc003_trigger()
             if case_id == "INC-005":
                 completed, failed = await apply_controls(["payco-mock"], case_id)
                 if failed:
@@ -888,8 +2029,37 @@ def create_app(
                 done, errors = await apply_controls([destination], None)
                 completed.extend(done)
                 failed.extend(errors)
+
+            # INC-003 reset is idempotent: it is required when the scenario is active,
+            # and it also repairs a stale dropped index left by an interrupted run.
+            inc003_active = app.state.active_scenario == "INC-003"
+            inc003_needed = inc003_active
+            if not inc003_active:
+                try:
+                    probe = await remote_request(
+                        "index-migration-actor",
+                        "GET",
+                        "/__internal__/migration/status",
+                        control=True,
+                        timeout_seconds=5.0,
+                    )
+                except httpx.HTTPError:
+                    probe = None
+                if probe is not None and probe.status_code == 200:
+                    inc003_needed = probe.json().get("index_present") is False
+                # If probe fails (unavailable/non-200), we cannot determine if repair is needed.
+                # Do not treat this as evidence that restoration is unnecessary, but also
+                # do not automatically attempt reset_inc003() when there's no INC-003 setup.
+                # The "do not treat as evidence" principle applies when INC-003 was active;
+                # in that case, reset_inc003() will handle status verification internally.
+            if inc003_needed:
+                inc003_completed, inc003_failed = await reset_inc003()
+                completed.extend(inc003_completed)
+                failed.extend(inc003_failed)
+
             if failed:
                 return control_failure("reset", completed, failed)
+
             app.state.gateway.update(rate_limit=10000, scenario_index=0)
             app.state.active_scenario = None
             app.state.trigger_result = None
@@ -1004,6 +2174,11 @@ def create_app(
             payload = await request.json()
             return await gateway_proxy(request, "payment-service", "/api/v1/charge", payload)
 
+        @app.post("/api/v1/auth/login")
+        async def gateway_login(request: Request) -> JSONResponse:
+            payload = await request.json()
+            return await gateway_proxy(request, "auth-service", "/api/v1/login", payload)
+
     if service_name != "api-gateway":
 
         @app.post("/__internal__/scenario")
@@ -1018,6 +2193,10 @@ def create_app(
                 app.state.faults["payment_null"] = case_id == "INC-001"
             elif service_name == "payco-mock":
                 app.state.faults["payco_degraded"] = case_id == "INC-005"
+            elif service_name == "user-service":
+                app.state.inc003_enabled = case_id == "INC-003"
+                if case_id is None:
+                    app.state.inc003_measurements = {}
             return JSONResponse({"service": service_name, "case_id": case_id, "updated": True})
 
     return app
