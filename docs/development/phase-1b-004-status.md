@@ -35,18 +35,32 @@
 
 ### Local verification
 
-- Phase 1A application tests: 27 passed (including 4 INC-003 tests).
+- Phase 1A application tests: 28 passed (including 5 INC-003 tests and 1 plan-classification test).
 - Root collector/gateway tests: 35 passed.
 - Ruff formatting and lint: passed.
 - Benchmark validation: pending.
 - Compose config validation: pending.
 - Docker smoke: not run locally (Docker daemon availability unknown).
 
+### F2/F3/F4/F7 remediation (commit `170aa0a`)
+
+- F2 trigger recovery: `restore_after_failure` now queries migration status to
+  determine actual index state; restoration attempted regardless of local dropped flag.
+- F2 reset: `reset_inc003` always attempts restoration even if service disable fails;
+  verifies index presence via status query and healthy plan after restoration.
+- F3: migration role status extended with INSERT/UPDATE/DELETE/MAINTAIN SELECT
+  privilege checks, schema CREATE check, and additional privilege probes.
+  `maintain_allowed` is now `false` for `nexus_user_migrator`.
+- F4: smoke script role verification extension in progress.
+- F7: Docker root cause identified (`CREATE INDEX` inside PL/pgSQL function is invalid
+  syntax; fixed with `EXECUTE`); user-postgres container now healthy.
+- All 28 tests pass after remediation.
+
 ### Pending
 
-- Hosted CI verification on the exact PR head SHA.
-- Docker/Compose runtime smoke with scoped cleanup.
-- Two-project isolation test.
+- Hosted CI verification on the exact PR head SHA `170aa0a`.
+- Docker/Compose runtime smoke with scoped cleanup: pending local Docker availability.
+- Two-project isolation test: pending local Docker availability.
 
 ## Limitations and deferred items
 
