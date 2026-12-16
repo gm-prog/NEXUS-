@@ -36,6 +36,8 @@ EXPECTED_SIGNAL_SERVICES: Mapping[str, frozenset[str]] = {
         "payment-service",
         "payco-mock",
         "inventory-timeout-actor",
+        "user-service",
+        "auth-service",
     }),
     "metrics": frozenset({
         "api-gateway",
@@ -44,6 +46,8 @@ EXPECTED_SIGNAL_SERVICES: Mapping[str, frozenset[str]] = {
         "payment-service",
         "payco-mock",
         "inventory-timeout-actor",
+        "user-service",
+        "auth-service",
     }),
     "logs": frozenset({
         "api-gateway",
@@ -52,6 +56,8 @@ EXPECTED_SIGNAL_SERVICES: Mapping[str, frozenset[str]] = {
         "payment-service",
         "payco-mock",
         "inventory-timeout-actor",
+        "user-service",
+        "auth-service",
     }),
 }
 

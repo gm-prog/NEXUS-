@@ -16,7 +16,7 @@ The ten-document framework is a coverage model, not a reason to duplicate existi
 | 6 | API/integrations | [API specification](integrations/API-integration-spec.md) | Added; current demo only |
 | 7 | Security/access | [SECURITY.md](../SECURITY.md), [threat model](security/threat-model.md), [permission model](security/permission-model.md) | Existing documents remain authoritative |
 | 8 | AI coding rules | [AGENTS.md](../AGENTS.md), [Claude](../CLAUDE.md), [Copilot](../.github/copilot-instructions.md) | Added |
-| 9 | Feature backlog | [Phase 1B backlog](development/feature-backlog.md), [roadmap](development/roadmap.md), [Phase 1B scenario matrix](development/phase-1b-scenario-matrix.md), [P1B-002 status](development/phase-1b-002-status.md), [P1B-003 status](development/phase-1b-003-status.md) | Added |
+| 9 | Feature backlog | [Phase 1B backlog](development/feature-backlog.md), [roadmap](development/roadmap.md), [Phase 1B scenario matrix](development/phase-1b-scenario-matrix.md), [P1B-002 status](development/phase-1b-002-status.md), [P1B-003 status](development/phase-1b-003-status.md), [P1B-004 status](development/phase-1b-004-status.md) | Added |
 | 10 | Test/release runbook | [Runbook](operations/development-and-release-runbook.md), [testing strategy](development/testing-strategy.md) | Added; no deployment environment exists |
 
 ## Source-of-truth and status rules

@@ -1,6 +1,6 @@
 # NEXUS Development Roadmap
 
-> **Status:** Phase 0 is implemented. Phase 1A is implemented, verified, and merged; see [Phase 1A Status](phase-1a-status.md) for exact implementation/runtime and post-merge CI provenance. Phase 1B and later phases remain planned. The historical [Phase 0 Status](phase-0-status.md) retains its original verification evidence.
+> **Status:** Phase 0 is implemented. Phase 1A is implemented, verified, and merged; see [Phase 1A Status](phase-1a-status.md) for exact implementation/runtime and post-merge CI provenance. Phase 1B remains partial and in progress; P1B-002 (INC-002) and P1B-004 (INC-003) are implemented as bounded scenario slices in separate PRs, and the P1B-004 status is recorded in [phase-1b-004-status.md](phase-1b-004-status.md). Phase 1B and later phases are not complete. The historical [Phase 0 Status](phase-0-status.md) retains its original verification evidence.
 
 ---
 
@@ -36,7 +36,7 @@
 
 ## Phase 1 — Reproducible Demo Application and Telemetry (Phases 1A/1B) 🟡 PARTIAL
 
-**Status note:** Phase 1A's bounded implementation, WSL/Docker runtime evidence, and exact-merge CI verification are complete. PR #4 is merged. The demo is limited to INC-001/005/006 and its non-durable local Collector; this does not complete the full Phase 1 scope. Phase 1B remains planned.
+**Status note:** Phase 1A's bounded implementation, WSL/Docker runtime evidence, and exact-merge CI verification are complete. PR #4 is merged. The demo is limited to INC-001/005/006 and its non-durable local Collector; this does not complete the full Phase 1 scope. Phase 1B is partially implemented: P1B-003 (INC-002) and P1B-004 (INC-003) are implemented as bounded scenario slices. Phase 1B remains in progress and is not complete.
 
 **Goal:** Build and instrument a deterministic local demo whose emitted evidence can be checked against the incident fixtures. Counts below refer to application services; mocks and infrastructure are counted separately.
 

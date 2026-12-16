@@ -33,6 +33,7 @@ class ServiceRouter(httpx.AsyncBaseTransport):
         self.calls: list[tuple[str, str, str, dict[str, str]]] = []
         self.overrides: dict[tuple[str, str], int] = {}
         self.failures: set[tuple[str, str]] = set()
+        self.timeouts: dict[tuple[str, str], float] = {}
         self.gates: dict[tuple[str, str], tuple[asyncio.Event, asyncio.Event]] = {}
         # One-shot callbacks run immediately before a downstream response is produced,
         # so a test can change gateway state while the request awaits its response.
@@ -61,6 +62,16 @@ class ServiceRouter(httpx.AsyncBaseTransport):
         ):
             raise httpx.ReadTimeout("bounded unit-test actor timeout", request=request)
         app = self.apps[host]
+        timeout = self.timeouts.get(key)
+        if timeout is not None:
+            try:
+                return await asyncio.wait_for(
+                    httpx.ASGITransport(app=app).handle_async_request(request), timeout
+                )
+            except TimeoutError as error:
+                raise httpx.ReadTimeout(
+                    "bounded unit-test client timeout", request=request
+                ) from error
         return await httpx.ASGITransport(app=app).handle_async_request(request)
 
 
@@ -97,6 +108,9 @@ async def environment(
         "ORDER_URL": "http://order-service:8000",
         "PAYMENT_URL": "http://payment-service:8000",
         "PAYCO_URL": "http://payco-mock:8000",
+        "USER_URL": "http://user-service:8000",
+        "AUTH_URL": "http://auth-service:8000",
+        "MIGRATION_ACTOR_URL": "http://index-migration-actor:8000",
     }
     apps = {
         name: create_app(
@@ -113,6 +127,9 @@ async def environment(
             "payment-service",
             "payco-mock",
             "inventory-timeout-actor",
+            "user-service",
+            "auth-service",
+            "index-migration-actor",
         ]
     }
     router.apps.update(apps)
@@ -197,6 +214,139 @@ class FakeConnection:
 
     async def close(self) -> None:
         return
+
+
+class FakeTransaction:
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        return None
+
+
+class FakeUserDatabase:
+    """Shared fake INC-003 state: the index flag, plan shape, and executed SQL."""
+
+    def __init__(self, *, index_present: bool = True, rows: int = 200_000) -> None:
+        self.index_present = index_present
+        self.rows = rows
+        self.statements: list[str] = []
+
+    def explain(self) -> list[dict[str, Any]]:
+        if self.index_present:
+            plan: dict[str, Any] = {
+                "Node Type": "Index Scan",
+                "Relation Name": "users",
+                "Index Name": "idx_users_email",
+                "Plan Rows": 1,
+                "Total Cost": 8.5,
+            }
+        else:
+            plan = {
+                "Node Type": "Seq Scan",
+                "Relation Name": "users",
+                "Plan Rows": self.rows,
+                "Total Cost": 150000.0,
+            }
+        return [{"Plan": plan, "Planning Time": 0.1, "Execution Time": 12.0}]
+
+
+class FakeUserCursor:
+    def __init__(self, connection: FakeUserConnection) -> None:
+        self.connection = connection
+        self.rows: list[tuple[Any, ...]] = []
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        return None
+
+    async def execute(self, sql: str, params: tuple[Any, ...] | None = None) -> None:
+        self.rows = self.connection.rows_for(sql, params)
+
+    async def fetchone(self) -> tuple[Any, ...] | None:
+        return self.rows[0] if self.rows else None
+
+    async def fetchall(self) -> list[tuple[Any, ...]]:
+        return list(self.rows)
+
+
+class FakeUserConnection:
+    def __init__(self, database: FakeUserDatabase, role: str) -> None:
+        self.database = database
+        self.role = role
+
+    def cursor(self) -> FakeUserCursor:
+        return FakeUserCursor(self)
+
+    def transaction(self, *, force_rollback: bool = False) -> FakeTransaction:
+        return FakeTransaction()
+
+    async def execute(self, sql: str, params: tuple[Any, ...] | None = None) -> None:
+        self.rows_for(sql, params)
+
+    async def close(self) -> None:
+        return
+
+    def rows_for(self, sql: str, params: tuple[Any, ...] | None = None) -> list[tuple[Any, ...]]:
+        self.database.statements.append(sql)
+        lowered = sql.lower()
+        if "drop table" in lowered:
+            raise PermissionError("synthetic DROP TABLE denial")
+        if "drop index" in lowered:
+            raise PermissionError("synthetic DROP INDEX denial")
+        if "insert into" in lowered:
+            raise PermissionError("synthetic INSERT denial")
+        if "select count(*) from public.users" in lowered:
+            raise PermissionError("synthetic SELECT denial")
+        if "explain" in lowered:
+            return [(self.database.explain(),)]
+        if "pg_indexes" in lowered:
+            return [(self.database.index_present,)]
+        if "select user_ref from public.users" in lowered:
+            return [("user-000042",)]
+        if "pg_roles" in lowered:
+            return [(self.role, False, False, False)]
+        if "has_function_privilege" in lowered or "'maintain'" in lowered:
+            return [(False, True, True, True)]
+        if "has_table_privilege" in lowered:
+            if self.role == "nexus_user_reader":
+                return [(True, False, False, False)]
+            return [(False, True, True, True)]
+        if "pg_get_userbyid(relowner)" in lowered:
+            return [("postgres",)]
+        if "pg_get_userbyid(datdba)" in lowered:
+            return [("postgres",)]
+        if "relkind in" in lowered:
+            return []
+        if "nexus_inc003_drop_users_email_index" in lowered:
+            present = self.database.index_present
+            self.database.index_present = False
+            return [(present,)]
+        if "nexus_inc003_restore_users_email_index" in lowered:
+            present = self.database.index_present
+            self.database.index_present = True
+            return [(not present,)]
+        if "nexus_inc003_analyze_users" in lowered:
+            return [(None,)]
+        return [(None,)]
+
+
+class FakeUserPool:
+    def __init__(
+        self, database: FakeUserDatabase, *, role: str = "nexus_user_reader", size: int = 4
+    ) -> None:
+        self.database = database
+        self.available: asyncio.Queue[FakeUserConnection] = asyncio.Queue()
+        for _ in range(size):
+            self.available.put_nowait(FakeUserConnection(database, role))
+
+    async def getconn(self, *, timeout: float = 0.5) -> FakeUserConnection:
+        return await self.available.get()
+
+    async def putconn(self, connection: FakeUserConnection) -> None:
+        self.available.put_nowait(connection)
 
 
 def metric_points(reader: InMemoryMetricReader, name: str) -> list[tuple[str, Any, dict[str, Any]]]:
@@ -762,6 +912,259 @@ def test_partial_reset_keeps_lifecycle_state_and_successful_reset_allows_retrigg
             assert retrigger.status_code == 200
             assert retrigger.json()["duplicate_request"] is False
             assert apps["api-gateway"].state.gateway["config_generation"] == 2
+        finally:
+            await gateway.aclose()
+            await client.aclose()
+            for app in apps.values():
+                app.state.telemetry.shutdown()
+
+    run(scenario())
+
+
+def test_inc003_real_plan_transition_auth_timeout_and_reset() -> None:
+    async def scenario() -> None:
+        reader = InMemoryMetricReader()
+        exporter = InMemoryLogExporter()
+        apps, router, client = await environment(
+            metric_readers={"user-service": reader},
+            log_exporters={"user-service": exporter},
+        )
+        database = FakeUserDatabase(index_present=True)
+        router.timeouts[("user-service", "/api/v1/users/lookup")] = 0.15
+        user = apps["user-service"]
+        user.state.user_database_required = True
+        user.state.user_pool = FakeUserPool(database)
+        user.state.user_pool_ready = True
+        migration = apps["index-migration-actor"]
+        migration.state.migration_database_required = True
+        migration.state.migration_pool = FakeUserPool(database, role="nexus_user_migrator", size=1)
+        migration.state.migration_pool_ready = True
+        gateway = httpx.AsyncClient(transport=httpx.ASGITransport(app=apps["api-gateway"]))
+        auth = {"authorization": "Bearer unit-test-token"}
+        try:
+            triggered = await gateway.post("http://gateway/__demo__/trigger/INC-003", headers=auth)
+            assert triggered.status_code == 200, triggered.text
+            body = triggered.json()
+            assert body["baseline_plan"] == "index"
+            assert body["index_present_after_drop"] is False
+            assert body["completed_components"] == [
+                "user-service:baseline-plan",
+                "index-migration-actor:index-present",
+                "index-migration-actor:drop",
+                "index-migration-actor:index-absent",
+                "user-service",
+                "auth-service",
+            ]
+            assert body["failed_components"] == []
+            assert database.index_present is False
+            assert user.state.inc003_enabled is True
+
+            duplicate = await gateway.post("http://gateway/__demo__/trigger/INC-003", headers=auth)
+            assert duplicate.json()["duplicate_request"] is True
+
+            login = await gateway.post(
+                "http://gateway/api/v1/auth/login",
+                json={"email": "user000042@example.invalid"},
+                headers={"x-nexus-scenario": "INC-003"},
+            )
+            assert login.status_code == 504, login.text
+            assert login.json()["downstream_service"] == "user-service"
+            assert login.json()["provenance"] == "synthetic_harness_timeout_bound"
+
+            status = await gateway.get("http://gateway/__demo__/inc003/status", headers=auth)
+            assert status.status_code == 200, status.text
+            state = status.json()
+            assert state["plan"] == "sequential"
+            assert state["index_present"] is False
+            assert state["migration_index_present"] is False
+            assert state["table_owner"] == "postgres"
+            assert state["harness_rows"] == 200_000
+            assert state["fixture_rows"] == 2_500_000
+            assert state["samples_per_measurement"] == 5
+            assert state["measurements"]["baseline"]["plan"] == "index"
+            assert state["measurements"]["baseline"]["index_present"] is True
+            assert state["measurements"]["degraded"]["plan"] == "sequential"
+            assert state["measurements"]["degraded"]["index_present"] is False
+
+            await user.state.telemetry.flush_logs()
+            records = [record.log_record for record in exporter.get_finished_logs()]
+            serialized = " ".join(f"{record.body} {record.attributes}" for record in records)
+            assert "user.query_baseline_observed" in serialized
+            assert "user.slow_query_observed" in serialized
+            assert "ev-005-baseline-query-perf" in serialized
+            assert "ev-002-log-slow-query" in serialized
+            assert "Seq Scan" in serialized
+            assert "fixture_p99_before" in serialized
+            for forbidden in (
+                "ground_truth",
+                "expected_diagnosis",
+                "remediation_guidance",
+                "incident_window.end",
+                "actionable_remediation",
+            ):
+                assert forbidden.lower() not in serialized.lower()
+
+            duration_points = metric_points(reader, "nexus.db.query.duration")
+            assert {attrs["nexus.measurement"] for _, _, attrs in duration_points} == {
+                "baseline",
+                "degraded",
+            }
+            assert all(
+                attrs["nexus.provenance"] == "actual_harness_measurement"
+                for _, _, attrs in duration_points
+            )
+            fixture_points = metric_points(reader, "nexus.fixture.synthetic.query_latency")
+            by_label = {attrs["nexus.measurement"]: point.sum for _, point, attrs in fixture_points}
+            assert by_label["fixture_p99_before"] == 5.0
+            assert by_label["fixture_p99_after"] == 30000.0
+
+            reset = await gateway.post("http://gateway/__demo__/reset", headers=auth)
+            assert reset.status_code == 200, reset.text
+            assert reset.json() == {"reset": True, "rate_limit_per_minute": 10000}
+            assert database.index_present is True
+            assert user.state.inc003_enabled is False
+            status = await gateway.get("http://gateway/__demo__/inc003/status", headers=auth)
+            restored = status.json()
+            assert restored["index_present"] is True
+            assert restored["plan"] == "index"
+            assert restored["scenario_enabled"] is False
+            assert restored["measurements"] == {}
+
+            login = await gateway.post(
+                "http://gateway/api/v1/auth/login",
+                json={"email": "user000042@example.invalid"},
+            )
+            assert login.status_code == 200, login.text
+            assert login.json()["status"] == "authenticated"
+        finally:
+            await gateway.aclose()
+            await client.aclose()
+            for app in apps.values():
+                app.state.telemetry.shutdown()
+
+    run(scenario())
+
+
+def test_inc003_reader_and_migration_actor_role_boundaries() -> None:
+    async def scenario() -> None:
+        apps, _, client = await environment()
+        database = FakeUserDatabase()
+        user = apps["user-service"]
+        user.state.user_database_required = True
+        user.state.user_pool = FakeUserPool(database)
+        user.state.user_pool_ready = True
+        migration = apps["index-migration-actor"]
+        migration.state.migration_database_required = True
+        migration.state.migration_pool = FakeUserPool(database, role="nexus_user_migrator", size=1)
+        migration.state.migration_pool_ready = True
+        headers = {"authorization": "Bearer unit-test-token"}
+        direct_user = httpx.AsyncClient(transport=httpx.ASGITransport(app=user))
+        direct_migration = httpx.AsyncClient(transport=httpx.ASGITransport(app=migration))
+        try:
+            unauthorized = await direct_user.get("http://user-service/__internal__/role-status")
+            assert unauthorized.status_code == 403
+
+            reader = await direct_user.get(
+                "http://user-service/__internal__/role-status", headers=headers
+            )
+            assert reader.status_code == 200, reader.text
+            role = reader.json()
+            assert role["role"] == "nexus_user_reader"
+            assert role["superuser"] is False
+            assert role["create_db"] is False
+            assert role["create_role"] is False
+            assert role["select_allowed"] is True
+            assert role["insert_allowed"] is False
+            assert role["update_allowed"] is False
+            assert role["delete_allowed"] is False
+            assert role["drop_index_denied"] is True
+            assert role["insert_denied"] is True
+            assert role["probe_rolled_back"] is True
+
+            actor = await direct_migration.get(
+                "http://index-migration-actor/__internal__/role-status", headers=headers
+            )
+            assert actor.status_code == 200, actor.text
+            scope = actor.json()
+            assert scope["role"] == "nexus_user_migrator"
+            assert scope["superuser"] is False
+            assert scope["create_db"] is False
+            assert scope["create_role"] is False
+            assert scope["owns_database"] is False
+            assert scope["owned_relations"] == []
+            assert scope["select_allowed"] is False
+            assert scope["maintain_allowed"] is True
+            assert scope["drop_index_function_allowed"] is True
+            assert scope["restore_index_function_allowed"] is True
+            assert scope["drop_table_denied"] is True
+            assert scope["select_denied"] is True
+            assert scope["probe_rolled_back"] is True
+        finally:
+            await direct_user.aclose()
+            await direct_migration.aclose()
+            await client.aclose()
+            for app in apps.values():
+                app.state.telemetry.shutdown()
+
+    run(scenario())
+
+
+def test_inc003_trigger_rolls_back_index_when_downstream_control_fails() -> None:
+    async def scenario() -> None:
+        apps, router, client = await environment()
+        database = FakeUserDatabase(index_present=True)
+        user = apps["user-service"]
+        user.state.user_database_required = True
+        user.state.user_pool = FakeUserPool(database)
+        user.state.user_pool_ready = True
+        migration = apps["index-migration-actor"]
+        migration.state.migration_database_required = True
+        migration.state.migration_pool = FakeUserPool(database, role="nexus_user_migrator", size=1)
+        migration.state.migration_pool_ready = True
+        gateway = httpx.AsyncClient(transport=httpx.ASGITransport(app=apps["api-gateway"]))
+        auth = {"authorization": "Bearer unit-test-token"}
+        try:
+            router.overrides[("auth-service", "/__internal__/scenario")] = 403
+            triggered = await gateway.post("http://gateway/__demo__/trigger/INC-003", headers=auth)
+            assert triggered.status_code == 502, triggered.text
+            failure = triggered.json()
+            assert failure["case_id"] == "INC-003"
+            assert failure["failed_services"] == ["auth-service"]
+            assert "user-service" in failure["completed_services"]
+            assert database.index_present is True
+            assert user.state.inc003_enabled is False
+            assert apps["api-gateway"].state.active_scenario is None
+        finally:
+            await gateway.aclose()
+            await client.aclose()
+            for app in apps.values():
+                app.state.telemetry.shutdown()
+
+    run(scenario())
+
+
+def test_inc003_reset_repairs_a_stale_dropped_index() -> None:
+    async def scenario() -> None:
+        apps, _, client = await environment()
+        database = FakeUserDatabase(index_present=False)
+        user = apps["user-service"]
+        user.state.user_database_required = True
+        user.state.user_pool = FakeUserPool(database)
+        user.state.user_pool_ready = True
+        migration = apps["index-migration-actor"]
+        migration.state.migration_database_required = True
+        migration.state.migration_pool = FakeUserPool(database, role="nexus_user_migrator", size=1)
+        migration.state.migration_pool_ready = True
+        gateway = httpx.AsyncClient(transport=httpx.ASGITransport(app=apps["api-gateway"]))
+        auth = {"authorization": "Bearer unit-test-token"}
+        try:
+            triggered = await gateway.post("http://gateway/__demo__/trigger/INC-003", headers=auth)
+            assert triggered.status_code == 502
+            assert triggered.json()["failed_services"] == ["user-service:baseline-plan"]
+
+            reset = await gateway.post("http://gateway/__demo__/reset", headers=auth)
+            assert reset.status_code == 200, reset.text
+            assert database.index_present is True
         finally:
             await gateway.aclose()
             await client.aclose()

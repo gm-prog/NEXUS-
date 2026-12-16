@@ -167,6 +167,21 @@ class Telemetry:
             unit="{connection}",
             description="Synthetic order pool usage observations",
         )
+        self.db_query_duration = meter.create_histogram(
+            "nexus.db.query.duration",
+            unit="ms",
+            description="Measured wall-clock duration of real demo database queries",
+        )
+        self.fixture_query_latency = meter.create_histogram(
+            "nexus.fixture.synthetic.query_latency",
+            unit="ms",
+            description="Fixture-modeled query latency percentiles, not observed wall-clock time",
+        )
+        self.auth_timeouts = meter.create_counter(
+            "nexus.auth.downstream.timeouts",
+            unit="{call}",
+            description="Observed auth-service client timeouts while calling user-service",
+        )
 
     def log(self, level: int, message: str, **attributes: Any) -> None:
         # Structured fields are represented in JSON and are bounded, non-sensitive metadata.

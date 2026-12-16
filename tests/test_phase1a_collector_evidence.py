@@ -459,7 +459,10 @@ def test_bounded_polling_error_names_missing_signal_and_service() -> None:
         polls.append(1)
         return transcript_block("traces", "api-gateway")
 
-    with pytest.raises(AssertionError, match=r"logs: api-gateway, checkout-service"):
+    expected_missing_logs = sorted(EXPECTED_SIGNAL_SERVICES["logs"])
+    with pytest.raises(
+        AssertionError, match=rf"logs: {', '.join(expected_missing_logs)}"
+    ):
         wait_for_collector_evidence(
             read,
             since=SINCE,
