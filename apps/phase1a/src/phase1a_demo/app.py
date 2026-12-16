@@ -1220,12 +1220,26 @@ def create_app(
     elif service_name == "index-migration-actor":
 
         async def migration_probe_denied(conn: Any, statement: str) -> bool:
-            """Prove a privilege denial by attempting the statement in a forced rollback."""
+            """Prove a privilege denial by attempting the statement in a forced rollback.
+
+            Returns True only when the statement is rejected with an
+            insufficient-privilege / permission-denied error.  Other errors
+            (connection, syntax, etc.) are re-raised so they are not
+            mistaken for a successful privilege probe.
+            """
             try:
                 async with conn.transaction(force_rollback=True):
                     await conn.execute(statement)
-            except Exception:  # noqa: BLE001 - a privilege denial is the expected outcome
-                return True
+            except Exception as exc:  # noqa: BLE001 - inspect the denial type
+                message = str(exc).lower()
+                if (
+                    isinstance(exc, PermissionError)
+                    or "permission denied" in message
+                    or "insufficient privilege" in message
+                    or "must be owner" in message
+                ):
+                    return True
+                raise
             return False
 
         async def migration_status_payload() -> dict[str, Any]:
@@ -1365,18 +1379,37 @@ def create_app(
                 async with conn.cursor() as cursor:
                     await cursor.execute(
                         "SELECT has_table_privilege(current_user, 'public.users', 'SELECT'), "
+                        "has_table_privilege(current_user, 'public.users', 'INSERT'), "
+                        "has_table_privilege(current_user, 'public.users', 'UPDATE'), "
+                        "has_table_privilege(current_user, 'public.users', 'DELETE'), "
                         "has_table_privilege(current_user, 'public.users', 'MAINTAIN'), "
                         "has_function_privilege(current_user, "
                         "'public.nexus_inc003_drop_users_email_index()', 'EXECUTE'), "
                         "has_function_privilege(current_user, "
                         "'public.nexus_inc003_restore_users_email_index()', 'EXECUTE'), "
                         "has_function_privilege(current_user, "
-                        "'public.nexus_inc003_analyze_users()', 'EXECUTE')"
+                        "'public.nexus_inc003_analyze_users()', 'EXECUTE'), "
+                        "has_schema_privilege(current_user, 'public', 'CREATE')"
                     )
                     privilege_row = await cursor.fetchone()
                 drop_table_denied = await migration_probe_denied(conn, "DROP TABLE public.users")
                 select_denied = await migration_probe_denied(
                     conn, "SELECT count(*) FROM public.users"
+                )
+                insert_denied = await migration_probe_denied(
+                    conn, "INSERT INTO public.users (email) VALUES ('probe@example.invalid')"
+                )
+                update_denied = await migration_probe_denied(
+                    conn, "UPDATE public.users SET email = email WHERE false"
+                )
+                delete_denied = await migration_probe_denied(
+                    conn, "DELETE FROM public.users WHERE false"
+                )
+                create_table_denied = await migration_probe_denied(
+                    conn, "CREATE TABLE public.probe_table (id int)"
+                )
+                unrelated_ddl_denied = await migration_probe_denied(
+                    conn, "DROP INDEX IF EXISTS public.idx_users_email"
                 )
             except Exception:  # noqa: BLE001 - self-check failure stays generic
                 return JSONResponse({"error": "role_check_failed"}, status_code=502)
@@ -1400,12 +1433,21 @@ def create_app(
                     "owns_database": database_owner == role,
                     "owned_relations": sorted(str(row[0]) for row in owned_rows),
                     "select_allowed": bool(privilege_row[0]),
-                    "maintain_allowed": bool(privilege_row[1]),
-                    "drop_index_function_allowed": bool(privilege_row[2]),
-                    "restore_index_function_allowed": bool(privilege_row[3]),
-                    "analyze_index_function_allowed": bool(privilege_row[4]),
+                    "insert_allowed": bool(privilege_row[1]),
+                    "update_allowed": bool(privilege_row[2]),
+                    "delete_allowed": bool(privilege_row[3]),
+                    "maintain_allowed": bool(privilege_row[4]),
+                    "drop_index_function_allowed": bool(privilege_row[5]),
+                    "restore_index_function_allowed": bool(privilege_row[6]),
+                    "analyze_index_function_allowed": bool(privilege_row[7]),
+                    "schema_create_allowed": bool(privilege_row[8]),
                     "drop_table_denied": drop_table_denied,
                     "select_denied": select_denied,
+                    "insert_denied": insert_denied,
+                    "update_denied": update_denied,
+                    "delete_denied": delete_denied,
+                    "create_table_denied": create_table_denied,
+                    "unrelated_ddl_denied": unrelated_ddl_denied,
                     "probe_rolled_back": True,
                 }
             )
@@ -1526,12 +1568,58 @@ def create_app(
             dropped = False
 
             async def restore_after_failure() -> None:
-                if not dropped:
-                    return
-                await apply_controls(["user-service", "auth-service"], None)
+                nonlocal dropped
+                # Determine actual index state by querying migration status.
+                # Never rely solely on the local dropped flag or HTTP response.
+                index_absent = dropped
                 try:
-                    await restore_inc003_index()
+                    status = await remote_request(
+                        "index-migration-actor",
+                        "GET",
+                        "/__internal__/migration/status",
+                        control=True,
+                        timeout_seconds=5.0,
+                    )
+                    if status.status_code == 200:
+                        index_absent = not status.json().get("index_present", True)
+                    else:
+                        failed.append("index-migration-actor:index-status")
+                except httpx.HTTPError:
+                    failed.append("index-migration-actor:index-status")
+
+                if not index_absent:
+                    # Index is present (or status unknown); nothing to restore.
+                    dropped = False
+                    return
+
+                dropped = True
+                # Disable user-service and auth-service; track outcomes.
+                # Only record failures for services not already in the failed list.
+                try:
+                    disabled, disable_failed = await apply_controls(
+                        ["user-service", "auth-service"], None
+                    )
+                    for d in disabled:
+                        if d not in completed:
+                            completed.append(d)
+                    for f in disable_failed:
+                        if f not in failed:
+                            failed.append(f)
+                except Exception:  # noqa: BLE001
+                    if "user-service" not in failed:
+                        failed.append("user-service:restore-disable")
+                    if "auth-service" not in failed:
+                        failed.append("auth-service:restore-disable")
+
+                # Attempt index restoration; track outcome.
+                try:
+                    restore = await restore_inc003_index()
+                    if restore.get("index_present") is True:
+                        completed.append("index-migration-actor:restore")
+                    else:
+                        failed.append("index-migration-actor:restore")
                 except (ControlRejected, httpx.HTTPError):
+                    failed.append("index-migration-actor:restore")
                     app.state.telemetry.log(
                         logging.ERROR, "migration.failed_trigger_restore_failed", case_id="INC-003"
                     )
@@ -1672,43 +1760,75 @@ def create_app(
             )
 
         async def reset_inc003() -> tuple[list[str], list[str]]:
-            """Disable behavior, restore the index, prove a healthy plan, clear and verify state."""
+            """Disable behavior, restore the index, prove a healthy plan, clear and verify state.
+
+            Always attempts every independent cleanup action even when one fails.
+            Restoration is attempted regardless of whether disabling services succeeds.
+            """
             completed: list[str] = []
             failed: list[str] = []
-            disabled, disable_failed = await apply_controls(["user-service", "auth-service"], None)
+
+            # 1. Disable user-service and auth-service; accumulate outcomes.
+            disabled, disable_failed = await apply_controls(
+                ["user-service", "auth-service"], None
+            )
             completed.extend(disabled)
             failed.extend(disable_failed)
-            if not failed:
-                try:
-                    restore = await restore_inc003_index()
-                except (ControlRejected, httpx.HTTPError):
-                    restore = None
+
+            # 2. Always attempt index restoration, regardless of disable outcome.
+            try:
+                restore = await restore_inc003_index()
+            except (ControlRejected, httpx.HTTPError):
+                restore = None
+                failed.append("index-migration-actor:restore")
+            if restore is not None:
+                if restore.get("index_present") is not True:
                     failed.append("index-migration-actor:restore")
-                if restore is not None:
-                    if restore.get("index_present") is not True:
-                        failed.append("index-migration-actor:restore")
-                    else:
-                        completed.append("index-migration-actor:restore")
-            if not failed:
-                try:
-                    plan_response = await remote_request(
-                        "user-service",
-                        "GET",
-                        "/__internal__/query/plan",
-                        control=True,
-                        timeout_seconds=30.0,
-                    )
-                except httpx.HTTPError:
-                    plan_response = None
-                if (
-                    plan_response is None
-                    or plan_response.status_code != 200
-                    or plan_response.json().get("plan") != INDEX_PLAN
-                    or plan_response.json().get("index_present") is not True
-                ):
-                    failed.append("user-service:healthy-plan")
                 else:
-                    completed.append("user-service:healthy-plan")
+                    completed.append("index-migration-actor:restore")
+
+            # 3. Verify index presence via a subsequent migration status query.
+            try:
+                status = await remote_request(
+                    "index-migration-actor",
+                    "GET",
+                    "/__internal__/migration/status",
+                    control=True,
+                    timeout_seconds=5.0,
+                )
+            except httpx.HTTPError:
+                status = None
+            if (
+                status is None
+                or status.status_code != 200
+                or status.json().get("index_present") is not True
+            ):
+                failed.append("index-migration-actor:index-present")
+            else:
+                completed.append("index-migration-actor:index-present")
+
+            # 4. Verify a healthy idx_users_email query plan.
+            try:
+                plan_response = await remote_request(
+                    "user-service",
+                    "GET",
+                    "/__internal__/query/plan",
+                    control=True,
+                    timeout_seconds=30.0,
+                )
+            except httpx.HTTPError:
+                plan_response = None
+            if (
+                plan_response is None
+                or plan_response.status_code != 200
+                or plan_response.json().get("plan") != INDEX_PLAN
+                or plan_response.json().get("index_present") is not True
+            ):
+                failed.append("user-service:healthy-plan")
+            else:
+                completed.append("user-service:healthy-plan")
+
+            # 5. Independent health checks for user-service and auth-service.
             for destination in ("user-service", "auth-service"):
                 try:
                     health = await remote_request(
@@ -1721,6 +1841,7 @@ def create_app(
                     failed.append(f"{destination}:health")
                 else:
                     completed.append(f"{destination}:health")
+
             return completed, failed
 
         async def execute_trigger(case_id: str) -> JSONResponse:

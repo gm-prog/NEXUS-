@@ -300,6 +300,12 @@ class FakeUserConnection:
             raise PermissionError("synthetic DROP INDEX denial")
         if "insert into" in lowered:
             raise PermissionError("synthetic INSERT denial")
+        if "update public.users set" in lowered:
+            raise PermissionError("synthetic UPDATE denial")
+        if "delete from public.users" in lowered:
+            raise PermissionError("synthetic DELETE denial")
+        if "create table public." in lowered:
+            raise PermissionError("synthetic CREATE TABLE denial")
         if "select count(*) from public.users" in lowered:
             raise PermissionError("synthetic SELECT denial")
         if "explain" in lowered:
@@ -311,7 +317,9 @@ class FakeUserConnection:
         if "pg_roles" in lowered:
             return [(self.role, False, False, False)]
         if "has_function_privilege" in lowered or "'maintain'" in lowered:
-            return [(False, False, True, True, True)]
+            if self.role == "nexus_user_reader":
+                return [(True, False, False, False, False, False, False, False, False)]
+            return [(False, False, False, False, False, True, True, True, False)]
         if "has_table_privilege" in lowered:
             if self.role == "nexus_user_reader":
                 return [(True, False, False, False)]
@@ -1104,12 +1112,21 @@ def test_inc003_reader_and_migration_actor_role_boundaries() -> None:
             assert scope["owns_database"] is False
             assert scope["owned_relations"] == []
             assert scope["select_allowed"] is False
+            assert scope["insert_allowed"] is False
+            assert scope["update_allowed"] is False
+            assert scope["delete_allowed"] is False
             assert scope["maintain_allowed"] is False
+            assert scope["schema_create_allowed"] is False
             assert scope["drop_index_function_allowed"] is True
             assert scope["restore_index_function_allowed"] is True
             assert scope["analyze_index_function_allowed"] is True
             assert scope["drop_table_denied"] is True
             assert scope["select_denied"] is True
+            assert scope["insert_denied"] is True
+            assert scope["update_denied"] is True
+            assert scope["delete_denied"] is True
+            assert scope["create_table_denied"] is True
+            assert scope["unrelated_ddl_denied"] is True
             assert scope["probe_rolled_back"] is True
         finally:
             await direct_user.aclose()
