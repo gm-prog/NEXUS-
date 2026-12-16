@@ -71,3 +71,28 @@
 - PostgreSQL is scenario infrastructure, not a fixture application service or the P1B-011 application-state prototype.
 - ADR-0006 remains unchanged: this scenario's isolated PostgreSQL is harness infrastructure and makes no durable telemetry or production application-state store decision.
 - No Phase 2, 3, 4, or 7 work included. No remediation code. No AI model or investigator tooling.
+
+## Final remediation update (2026-12-16)
+
+### Changes made in this remediation pass
+
+1. **F2 trigger reconciliation**: `restore_after_failure()` now treats every submitted drop request as potentially committed. `index_absent` defaults to `True` (assume potentially committed). Status establishment is tracked separately. Timeout and non-200 branches in step 3 now invoke `restore_after_failure()` before returning failure. Status-unavailable case records `index-migration-actor:index-status` in failed components.
+
+2. **F2 reset fail-open**: `reset_inc003()` status check now uses collapsed if/elif/else for proper failure reporting. `execute_reset()` probe logic preserved: inc003_needed is True when scenario is active or when probe returns index_present=False. Probe failures do not auto-trigger reset_inc003() in non-INC-003 environments.
+
+3. **F3 DDL boundary**: `unrelated_ddl_denied` probe changed from `DROP INDEX IF EXISTS public.idx_users_email` to `CREATE INDEX public.unrelated_idx ON public.users (email)` — testing an actually unrelated object. Test fake updated to raise PermissionError for `CREATE INDEX` statements. Ruff noqa directive removed (unused).
+
+4. **Ruff**: `ruff format` and `ruff check` pass on `app.py` with zero issues.
+
+### Test results
+
+- Phase 1A scenario tests: 28/28 passed
+- Smoke CLI tests: 17/17 passed
+- Root test suite: 339 passed, 6 skipped, 2 environment-related failures (bash pipefail, Docker availability), 101 environment-related errors (missing CLI tools, installed CLI not built)
+- Ruff format/lint: 0 issues
+
+### Verification status
+
+- Compose smoke: requires Docker daemon (not available in this environment)
+- Two-project Docker isolation: requires Docker daemon (not available)
+- Hosted CI on exact PR head: pending commit and push

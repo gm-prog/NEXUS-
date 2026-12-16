@@ -306,6 +306,8 @@ class FakeUserConnection:
             raise PermissionError("synthetic DELETE denial")
         if "create table public." in lowered:
             raise PermissionError("synthetic CREATE TABLE denial")
+        if "create index" in lowered:
+            raise PermissionError("synthetic CREATE INDEX denial")
         if "select count(*) from public.users" in lowered:
             raise PermissionError("synthetic SELECT denial")
         if "explain" in lowered:

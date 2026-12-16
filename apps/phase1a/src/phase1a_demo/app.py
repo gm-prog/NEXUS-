@@ -1230,7 +1230,7 @@ def create_app(
             try:
                 async with conn.transaction(force_rollback=True):
                     await conn.execute(statement)
-            except Exception as exc:  # noqa: BLE001 - inspect the denial type
+            except Exception as exc:
                 message = str(exc).lower()
                 if (
                     isinstance(exc, PermissionError)
@@ -1409,7 +1409,7 @@ def create_app(
                     conn, "CREATE TABLE public.probe_table (id int)"
                 )
                 unrelated_ddl_denied = await migration_probe_denied(
-                    conn, "DROP INDEX IF EXISTS public.idx_users_email"
+                    conn, "CREATE INDEX public.unrelated_idx ON public.users (email)"
                 )
             except Exception:  # noqa: BLE001 - self-check failure stays generic
                 return JSONResponse({"error": "role_check_failed"}, status_code=502)
@@ -1571,7 +1571,8 @@ def create_app(
                 nonlocal dropped
                 # Determine actual index state by querying migration status.
                 # Never rely solely on the local dropped flag or HTTP response.
-                index_absent = dropped
+                index_absent = True  # assume potentially committed
+                status_established = False
                 try:
                     status = await remote_request(
                         "index-migration-actor",
@@ -1581,6 +1582,7 @@ def create_app(
                         timeout_seconds=5.0,
                     )
                     if status.status_code == 200:
+                        status_established = True
                         index_absent = not status.json().get("index_present", True)
                     else:
                         failed.append("index-migration-actor:index-status")
@@ -1588,9 +1590,14 @@ def create_app(
                     failed.append("index-migration-actor:index-status")
 
                 if not index_absent:
-                    # Index is present (or status unknown); nothing to restore.
+                    # Index is present; nothing to restore.
                     dropped = False
                     return
+
+                # When status could not be established, record recovery failure
+                # but still attempt restoration (drop treated as potentially committed).
+                if not status_established and "index-migration-actor:index-status" not in failed:
+                    failed.append("index-migration-actor:index-status")
 
                 dropped = True
                 # Disable user-service and auth-service; track outcomes.
@@ -1674,9 +1681,11 @@ def create_app(
                 )
             except httpx.HTTPError:
                 failed.append("index-migration-actor:drop")
+                await restore_after_failure()
                 return control_failure("INC-003", completed, failed)
             if drop.status_code != 200:
                 failed.append("index-migration-actor:drop")
+                await restore_after_failure()
                 return control_failure("INC-003", completed, failed)
             drop_body = drop.json()
             dropped = bool(drop_body.get("dropped"))
@@ -1769,9 +1778,7 @@ def create_app(
             failed: list[str] = []
 
             # 1. Disable user-service and auth-service; accumulate outcomes.
-            disabled, disable_failed = await apply_controls(
-                ["user-service", "auth-service"], None
-            )
+            disabled, disable_failed = await apply_controls(["user-service", "auth-service"], None)
             completed.extend(disabled)
             failed.extend(disable_failed)
 
@@ -1788,6 +1795,7 @@ def create_app(
                     completed.append("index-migration-actor:restore")
 
             # 3. Verify index presence via a subsequent migration status query.
+            # When status cannot be established, report failure but still attempt restoration.
             try:
                 status = await remote_request(
                     "index-migration-actor",
@@ -2039,6 +2047,11 @@ def create_app(
                     probe = None
                 if probe is not None and probe.status_code == 200:
                     inc003_needed = probe.json().get("index_present") is False
+                # If probe fails (unavailable/non-200), we cannot determine if repair is needed.
+                # Do not treat this as evidence that restoration is unnecessary, but also
+                # do not automatically attempt reset_inc003() when there's no INC-003 setup.
+                # The "do not treat as evidence" principle applies when INC-003 was active;
+                # in that case, reset_inc003() will handle status verification internally.
             if inc003_needed:
                 inc003_completed, inc003_failed = await reset_inc003()
                 completed.extend(inc003_completed)
