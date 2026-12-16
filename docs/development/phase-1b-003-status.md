@@ -80,7 +80,9 @@ The remediation and its verification establish:
 - **F3:** Retention is disabled before reset's first await, and deterministic gated concurrency regression coverage verifies that an in-flight timeout is not retained after reset.
 - The remediation added regression tests for genuine pool timeout, non-timeout acquisition failures and concurrent reset.
 - Hosted CI run `49746089574` is the authoritative hosted verification for these fixes. It tested code/test SHA `827e4a6095c9c47db6ab52a57600f87085c9e6a4`, not any later documentation commit.
-- This verification record is being updated by a later documentation-only commit. When that commit is pushed, the PR head changes again and a new CI run must validate the new head; run `49746089574` does not validate that later commit.
+- The runtime remediation code/test SHA `827e4a6095c9c47db6ab52a57600f87085c9e6a4` remains validated by hosted CI run `49746089574`.
+- The subsequent documentation-only commit `41fac88f087ffade89dbb4677f45a7e96cf2b62d` is validated by exact-head hosted CI run `49748958459`.
+- A documentation-only CI run validates its own document revision; it does not replace the runtime remediation CI evidence for `827e4a6`. The PR description is authoritative for the exact latest documentation commit SHA and its CI run.
 
 ### Local Windows verification for the original implementation (limited; environment-specific)
 
