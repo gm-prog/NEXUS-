@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from typing import Any, Self
 
 import httpx
@@ -347,6 +348,15 @@ class FakeUserPool:
 
     async def putconn(self, connection: FakeUserConnection) -> None:
         self.available.put_nowait(connection)
+
+    @asynccontextmanager
+    async def connection(self, timeout: float | None = None) -> AsyncIterator[FakeUserConnection]:
+        """Context manager to obtain a connection from the pool."""
+        conn = await self.getconn(timeout=timeout)
+        try:
+            yield conn
+        finally:
+            await self.putconn(conn)
 
 
 def metric_points(reader: InMemoryMetricReader, name: str) -> list[tuple[str, Any, dict[str, Any]]]:

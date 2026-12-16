@@ -13,6 +13,7 @@ from typing import Any
 INDEX_NODE_TYPES = frozenset({"Index Scan", "Index Only Scan", "Bitmap Index Scan"})
 SEQUENTIAL_NODE_TYPE = "Seq Scan"
 TARGET_RELATION = "users"
+TARGET_INDEX_NAME = "idx_users_email"
 INDEX_PLAN = "index"
 SEQUENTIAL_PLAN = "sequential"
 OTHER_PLAN = "other"
@@ -44,6 +45,7 @@ def plan_entries(explain_payload: Any) -> list[dict[str, str]]:
             {
                 "node_type": str(node.get("Node Type", "")),
                 "relation": str(node.get("Relation Name", "")),
+                "index_name": str(node.get("Index Name", "")),
             }
         )
         children = node.get("Plans")
@@ -63,7 +65,12 @@ def classify_plan(explain_payload: Any) -> str:
     )
     if sequential:
         return SEQUENTIAL_PLAN
-    if any(entry["node_type"] in INDEX_NODE_TYPES for entry in entries):
+    if any(
+        entry["node_type"] in INDEX_NODE_TYPES
+        and entry["relation"] == TARGET_RELATION
+        and entry["index_name"] == TARGET_INDEX_NAME
+        for entry in entries
+    ):
         return INDEX_PLAN
     return OTHER_PLAN
 

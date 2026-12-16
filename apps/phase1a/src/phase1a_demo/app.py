@@ -1219,11 +1219,6 @@ def create_app(
 
     elif service_name == "index-migration-actor":
 
-        async def migration_connection() -> Any:
-            if not app.state.migration_database_required or app.state.migration_pool is None:
-                raise DemoDatabaseUnavailable
-            return await app.state.migration_pool.getconn(timeout=1.0)
-
         async def migration_probe_denied(conn: Any, statement: str) -> bool:
             """Prove a privilege denial by attempting the statement in a forced rollback."""
             try:
@@ -1234,7 +1229,7 @@ def create_app(
             return False
 
         async def migration_status_payload() -> dict[str, Any]:
-            conn = await migration_connection()
+            conn = await app.state.migration_pool.getconn(timeout=1.0)
             try:
                 async with conn.cursor() as cursor:
                     await cursor.execute(INDEX_PRESENT_SQL)
@@ -1272,12 +1267,9 @@ def create_app(
                 return JSONResponse({"error": "demo_control_not_authorized"}, status_code=403)
             try:
                 before = await migration_status_payload()
-                conn = await migration_connection()
-                try:
+                async with app.state.migration_pool.connection(timeout=1.0) as conn:
                     if before["index_present"]:
                         await conn.execute(DROP_INDEX_SQL)
-                finally:
-                    await app.state.migration_pool.putconn(conn)
                 after = await migration_status_payload()
             except Exception:  # noqa: BLE001 - migration failure stays generic
                 app.state.telemetry.log(
@@ -1311,12 +1303,9 @@ def create_app(
                 return JSONResponse({"error": "demo_control_not_authorized"}, status_code=403)
             try:
                 before = await migration_status_payload()
-                conn = await migration_connection()
-                try:
+                async with app.state.migration_pool.connection(timeout=1.0) as conn:
                     await conn.execute(CREATE_INDEX_SQL)
                     await conn.execute(ANALYZE_SQL)
-                finally:
-                    await app.state.migration_pool.putconn(conn)
                 after = await migration_status_payload()
             except Exception:  # noqa: BLE001 - migration failure stays generic
                 app.state.telemetry.log(
@@ -1349,7 +1338,7 @@ def create_app(
             if not authorized(authorization):
                 return JSONResponse({"error": "demo_control_not_authorized"}, status_code=403)
             try:
-                conn = await migration_connection()
+                conn = await app.state.migration_pool.getconn(timeout=1.0)
             except Exception:  # noqa: BLE001 - acquisition failure stays generic
                 return JSONResponse({"error": "migration_unavailable"}, status_code=503)
             try:

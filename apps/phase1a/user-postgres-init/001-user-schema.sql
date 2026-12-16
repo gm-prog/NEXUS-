@@ -9,8 +9,8 @@
 --   nexus_user_reader    read-only application role used by user-service.
 --   nexus_user_migrator  narrowly scoped private migration controller. It owns
 --                        no relations, cannot read or write the table, and can
---                        only execute the two fixed index functions plus
---                        ANALYZE (via MAINTAIN) on the one named table.
+--                        only execute the two fixed index functions (which
+--                        perform DDL and ANALYZE internally as SECURITY DEFINER).
 
 CREATE ROLE nexus_user_reader
   LOGIN
@@ -99,7 +99,5 @@ REVOKE ALL ON FUNCTION public.nexus_inc003_analyze_users() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.nexus_inc003_drop_users_email_index() TO nexus_user_migrator;
 GRANT EXECUTE ON FUNCTION public.nexus_inc003_restore_users_email_index() TO nexus_user_migrator;
 GRANT EXECUTE ON FUNCTION public.nexus_inc003_analyze_users() TO nexus_user_migrator;
-GRANT MAINTAIN ON public.users TO nexus_user_migrator;
-
 CREATE INDEX idx_users_email ON public.users (email);
 ANALYZE public.users;
