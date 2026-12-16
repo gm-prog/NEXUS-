@@ -9,7 +9,7 @@
 --   nexus_user_reader    read-only application role used by user-service.
 --   nexus_user_migrator  narrowly scoped private migration controller. It owns
 --                        no relations, cannot read or write the table, and can
---                        only execute the two fixed index functions (which
+--                        only execute the three fixed index functions (which
 --                        perform DDL and ANALYZE internally as SECURITY DEFINER).
 
 CREATE ROLE nexus_user_reader
@@ -77,7 +77,7 @@ BEGIN
   IF to_regclass('public.idx_users_email') IS NOT NULL THEN
     RETURN false;
   END IF;
-  CREATE INDEX public.idx_users_email ON public.users (email);
+  EXECUTE 'CREATE INDEX idx_users_email ON public.users (email)';
   RETURN true;
 END;
 $$;

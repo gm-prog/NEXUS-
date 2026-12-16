@@ -1369,7 +1369,9 @@ def create_app(
                         "has_function_privilege(current_user, "
                         "'public.nexus_inc003_drop_users_email_index()', 'EXECUTE'), "
                         "has_function_privilege(current_user, "
-                        "'public.nexus_inc003_restore_users_email_index()', 'EXECUTE')"
+                        "'public.nexus_inc003_restore_users_email_index()', 'EXECUTE'), "
+                        "has_function_privilege(current_user, "
+                        "'public.nexus_inc003_analyze_users()', 'EXECUTE')"
                     )
                     privilege_row = await cursor.fetchone()
                 drop_table_denied = await migration_probe_denied(conn, "DROP TABLE public.users")
@@ -1401,6 +1403,7 @@ def create_app(
                     "maintain_allowed": bool(privilege_row[1]),
                     "drop_index_function_allowed": bool(privilege_row[2]),
                     "restore_index_function_allowed": bool(privilege_row[3]),
+                    "analyze_index_function_allowed": bool(privilege_row[4]),
                     "drop_table_denied": drop_table_denied,
                     "select_denied": select_denied,
                     "probe_rolled_back": True,
@@ -1897,8 +1900,6 @@ def create_app(
                 done, errors = await apply_controls([destination], None)
                 completed.extend(done)
                 failed.extend(errors)
-            if failed:
-                return control_failure("reset", completed, failed)
 
             # INC-003 reset is idempotent: it is required when the scenario is active,
             # and it also repairs a stale dropped index left by an interrupted run.
@@ -1921,8 +1922,9 @@ def create_app(
                 inc003_completed, inc003_failed = await reset_inc003()
                 completed.extend(inc003_completed)
                 failed.extend(inc003_failed)
-                if failed:
-                    return control_failure("reset", completed, failed)
+
+            if failed:
+                return control_failure("reset", completed, failed)
 
             app.state.gateway.update(rate_limit=10000, scenario_index=0)
             app.state.active_scenario = None

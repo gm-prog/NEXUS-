@@ -14,6 +14,7 @@ from psycopg import OperationalError
 from psycopg_pool import PoolClosed, PoolTimeout
 
 from phase1a_demo.app import create_app
+from phase1a_demo.query_plan import INDEX_PLAN, OTHER_PLAN, SEQUENTIAL_PLAN, classify_plan
 from phase1a_demo.telemetry import Telemetry
 
 
@@ -310,7 +311,7 @@ class FakeUserConnection:
         if "pg_roles" in lowered:
             return [(self.role, False, False, False)]
         if "has_function_privilege" in lowered or "'maintain'" in lowered:
-            return [(False, True, True, True)]
+            return [(False, False, True, True, True)]
         if "has_table_privilege" in lowered:
             if self.role == "nexus_user_reader":
                 return [(True, False, False, False)]
@@ -1103,9 +1104,10 @@ def test_inc003_reader_and_migration_actor_role_boundaries() -> None:
             assert scope["owns_database"] is False
             assert scope["owned_relations"] == []
             assert scope["select_allowed"] is False
-            assert scope["maintain_allowed"] is True
+            assert scope["maintain_allowed"] is False
             assert scope["drop_index_function_allowed"] is True
             assert scope["restore_index_function_allowed"] is True
+            assert scope["analyze_index_function_allowed"] is True
             assert scope["drop_table_denied"] is True
             assert scope["select_denied"] is True
             assert scope["probe_rolled_back"] is True
@@ -1660,3 +1662,43 @@ def test_inc002_reset_race_does_not_retain_in_flight_timeout() -> None:
                 app.state.telemetry.shutdown()
 
     run(scenario())
+
+
+def test_inc003_plan_classification_rejects_unrelated_index() -> None:
+    unrelated = [
+        {
+            "Plan": {
+                "Node Type": "Index Scan",
+                "Relation Name": "users",
+                "Index Name": "idx_users_other",
+            },
+            "Planning Time": 0.1,
+            "Execution Time": 12.0,
+        }
+    ]
+    assert classify_plan(unrelated) == OTHER_PLAN
+
+    correct = [
+        {
+            "Plan": {
+                "Node Type": "Index Scan",
+                "Relation Name": "users",
+                "Index Name": "idx_users_email",
+            },
+            "Planning Time": 0.1,
+            "Execution Time": 12.0,
+        }
+    ]
+    assert classify_plan(correct) == INDEX_PLAN
+
+    seq = [
+        {
+            "Plan": {
+                "Node Type": "Seq Scan",
+                "Relation Name": "users",
+            },
+            "Planning Time": 0.1,
+            "Execution Time": 12.0,
+        }
+    ]
+    assert classify_plan(seq) == SEQUENTIAL_PLAN
