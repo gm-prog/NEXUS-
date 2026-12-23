@@ -83,13 +83,19 @@ def _json_get(url: str, path: str, *, token: bool = False) -> dict[str, object]:
         return json.loads(response.read())
 
 
-def _json_post(url: str, path: str, *, token: bool = False) -> tuple[int, dict[str, object]]:
+def _json_post(
+    url: str,
+    path: str,
+    *,
+    token: bool = False,
+    timeout_seconds: float = 5.0,
+) -> tuple[int, dict[str, object]]:
     headers = {"content-type": "application/json"}
     if token:
         headers["authorization"] = "Bearer local-demo-only"
     request = urllib.request.Request(url + path, data=b"{}", headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(request, timeout=5) as response:
+        with urllib.request.urlopen(request, timeout=timeout_seconds) as response:
             return response.status, json.loads(response.read())
     except urllib.error.HTTPError as error:
         return error.code, json.loads(error.read())
@@ -172,7 +178,7 @@ def _verify_inc002_project_isolation(url_a: str, url_b: str) -> None:
     state_a = _json_get(url_a, "/__demo__/inc002/status", token=True)
     assert state_b["leaked"] == ORDER_POOL_CAPACITY and state_b["ready"] is False
     assert state_a["leaked"] == 0 and state_a["ready"] is True
-    _json_post(url_b, "/__demo__/reset", token=True)
+    _json_post(url_b, "/__demo__/reset", token=True, timeout_seconds=60.0)
     state_b = _json_get(url_b, "/__demo__/inc002/status", token=True)
     assert state_b["leaked"] == 0 and state_b["ready"] is True
     assert state_b["actor_timeout_enabled"] is False
@@ -285,7 +291,7 @@ def test_two_compose_projects_keep_gateway_state_and_collector_reads_separate() 
             == TRIGGERED_RATE_LIMIT
         )
         assert _json_request(url_a, "/__demo__/status")["rate_limit_per_minute"] == BASE_RATE_LIMIT
-        _json_post(url_b, "/__demo__/reset", token=True)
+        _json_post(url_b, "/__demo__/reset", token=True, timeout_seconds=60.0)
 
         _verify_inc002_project_isolation(url_a, url_b)
         _json_request(url_b, "/__demo__/reset", token=True)

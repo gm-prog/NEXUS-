@@ -14,10 +14,12 @@ from scripts.phase1a_smoke import parse_args
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ERROR_EXIT = 2
+SUCCESS_STATUS = 200
 REPEAT_ARGUMENT = 2
 FINAL_RESET_ATTEMPT = 2
 FAILURE_CLEANUP_RESET_COUNT = 2
 REPEAT_SUCCESS_RESET_COUNT = 4
+DEGRADED_POLLS_BEFORE_SUCCESS = 2
 
 
 class LifecycleStageError(Exception):
@@ -29,6 +31,13 @@ class LifecycleCleanupError(Exception):
 
     def __str__(self) -> str:
         return "cleanup unavailable"
+
+
+class StatusTransportError(OSError):
+    """Expected transport failure from the INC-003 status request."""
+
+    def __str__(self) -> str:
+        return "connection reset"
 
 
 def test_verify_telemetry_is_accepted_for_the_complete_scenario_set() -> None:
@@ -93,6 +102,355 @@ def test_invalid_arguments_exit_before_gateway_or_network_access(
     with pytest.raises(SystemExit) as excinfo:
         phase1a_smoke.main(["--scenario", "INC-001", "--verify-telemetry"])
     assert excinfo.value.code == ERROR_EXIT
+
+
+class FakeClock:
+    """Controlled monotonic clock for bounded-polling tests."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+        self.sleeps: list[float] = []
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
+def _install_fake_clock(monkeypatch: pytest.MonkeyPatch) -> FakeClock:
+    clock = FakeClock()
+    monkeypatch.setattr(phase1a_smoke, "time", clock)
+    return clock
+
+
+def test_inc003_smoke_waits_for_degraded_measurement(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = _install_fake_clock(monkeypatch)
+    responses = [(SUCCESS_STATUS, {"measurements": {"degraded": {"plan": "sequential"}}})]
+    timeouts: list[float] = []
+
+    def request(path: str, *, control: bool = False, timeout_seconds: float = 3.0):
+        assert path == "/__demo__/inc003/measurements"
+        assert control is True
+        timeouts.append(timeout_seconds)
+        return responses.pop(0)
+
+    monkeypatch.setattr(phase1a_smoke, "request", request)
+    status, state = phase1a_smoke.wait_for_inc003_degraded_measurement()
+
+    assert status == SUCCESS_STATUS
+    assert state["measurements"]["degraded"]["plan"] == "sequential"
+    assert responses == []
+    expected_timeout = min(
+        phase1a_smoke.INC003_STATUS_TIMEOUT_SECONDS,
+        phase1a_smoke.INC003_DEGRADED_WAIT_SECONDS,
+    )
+    assert timeouts == [expected_timeout]
+    assert clock.sleeps == []
+
+
+def test_inc003_smoke_polls_until_degraded_measurement_appears(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = _install_fake_clock(monkeypatch)
+    baseline = {"measurements": {"baseline": {"plan": "index"}}}
+    degraded = {
+        "measurements": {
+            "baseline": {"plan": "index"},
+            "degraded": {"plan": "sequential"},
+        }
+    }
+    responses = [
+        (SUCCESS_STATUS, baseline),
+        (SUCCESS_STATUS, baseline),
+        (SUCCESS_STATUS, degraded),
+    ]
+
+    def request(path: str, *, control: bool = False, timeout_seconds: float = 3.0):
+        assert path == "/__demo__/inc003/measurements"
+        assert control is True
+        assert timeout_seconds <= phase1a_smoke.INC003_STATUS_TIMEOUT_SECONDS
+        return responses.pop(0)
+
+    monkeypatch.setattr(phase1a_smoke, "request", request)
+    status, state = phase1a_smoke.wait_for_inc003_degraded_measurement()
+
+    assert status == SUCCESS_STATUS
+    assert state["measurements"]["degraded"]["plan"] == "sequential"
+    assert responses == []
+    assert (
+        clock.sleeps
+        == [phase1a_smoke.INC003_DEGRADED_POLL_INTERVAL_SECONDS] * DEGRADED_POLLS_BEFORE_SUCCESS
+    )
+
+
+def test_inc003_smoke_measurement_wait_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = _install_fake_clock(monkeypatch)
+    latest = {"measurements": {"baseline": {"plan": "index"}}, "marker": "latest"}
+    reads = 0
+    timeouts: list[float] = []
+
+    def request(path: str, *, control: bool = False, timeout_seconds: float = 3.0):
+        nonlocal reads
+        reads += 1
+        assert path == "/__demo__/inc003/measurements"
+        assert control is True
+        timeouts.append(timeout_seconds)
+        return SUCCESS_STATUS, latest
+
+    monkeypatch.setattr(phase1a_smoke, "request", request)
+    with pytest.raises(AssertionError) as excinfo:
+        phase1a_smoke.wait_for_inc003_degraded_measurement()
+
+    message = str(excinfo.value)
+    assert "not observed within" in message
+    assert "marker" in message
+    expected_reads = int(
+        phase1a_smoke.INC003_DEGRADED_WAIT_SECONDS
+        / phase1a_smoke.INC003_DEGRADED_POLL_INTERVAL_SECONDS
+    )
+    assert reads == expected_reads
+    assert clock.now == pytest.approx(phase1a_smoke.INC003_DEGRADED_WAIT_SECONDS)
+    assert sum(clock.sleeps) == pytest.approx(phase1a_smoke.INC003_DEGRADED_WAIT_SECONDS)
+    assert all(
+        sleep <= phase1a_smoke.INC003_DEGRADED_POLL_INTERVAL_SECONDS for sleep in clock.sleeps
+    )
+    assert all(timeout <= phase1a_smoke.INC003_STATUS_TIMEOUT_SECONDS for timeout in timeouts)
+    assert timeouts[0] == pytest.approx(
+        min(
+            phase1a_smoke.INC003_STATUS_TIMEOUT_SECONDS,
+            phase1a_smoke.INC003_DEGRADED_WAIT_SECONDS,
+        )
+    )
+    assert timeouts[-1] == pytest.approx(phase1a_smoke.INC003_DEGRADED_POLL_INTERVAL_SECONDS)
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "expected_exception", "expected_message"),
+    [
+        (
+            502,
+            {"error": "inc003_measurement_status_unavailable"},
+            AssertionError,
+            "INC-003 measurements request failed: HTTP 502",
+        ),
+        (
+            200,
+            {"measurements": None},
+            TypeError,
+            "INC-003 measurements response was invalid: HTTP 200",
+        ),
+        (
+            200,
+            {"error": "missing_measurements"},
+            TypeError,
+            "INC-003 measurements response was invalid: HTTP 200",
+        ),
+    ],
+)
+def test_inc003_smoke_status_failures_keep_diagnostics(
+    status: int,
+    body: dict[str, object],
+    expected_exception: type[Exception],
+    expected_message: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = _install_fake_clock(monkeypatch)
+    calls = 0
+
+    def request(path: str, *, control: bool = False, timeout_seconds: float = 3.0):
+        nonlocal calls
+        calls += 1
+        assert path == "/__demo__/inc003/measurements"
+        assert control is True
+        assert timeout_seconds <= phase1a_smoke.INC003_STATUS_TIMEOUT_SECONDS
+        return status, body
+
+    monkeypatch.setattr(phase1a_smoke, "request", request)
+    with pytest.raises(expected_exception) as excinfo:
+        phase1a_smoke.wait_for_inc003_degraded_measurement()
+
+    message = str(excinfo.value)
+    assert expected_message in message
+    assert str(body) in message
+    assert calls == 1
+    assert clock.sleeps == []
+
+
+def test_inc003_smoke_status_request_exception_keeps_diagnostics(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = _install_fake_clock(monkeypatch)
+    calls = 0
+
+    def request(path: str, *, control: bool = False, timeout_seconds: float = 3.0):
+        nonlocal calls
+        calls += 1
+        assert path == "/__demo__/inc003/measurements"
+        assert control is True
+        assert timeout_seconds <= phase1a_smoke.INC003_STATUS_TIMEOUT_SECONDS
+        raise StatusTransportError
+
+    monkeypatch.setattr(phase1a_smoke, "request", request)
+    with pytest.raises(RuntimeError) as excinfo:
+        phase1a_smoke.wait_for_inc003_degraded_measurement()
+
+    message = str(excinfo.value)
+    assert "StatusTransportError" in message
+    assert "connection reset" in message
+    assert "last status: HTTP None" in message
+    assert calls == 1
+    assert clock.sleeps == []
+
+
+def test_inc003_smoke_rejects_late_degraded_measurement(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A request that completes after the deadline is rejected even with valid degraded data."""
+    clock = _install_fake_clock(monkeypatch)
+    responses = [(SUCCESS_STATUS, {"measurements": {"degraded": {"plan": "sequential"}}})]
+
+    def request(path: str, *, control: bool = False, timeout_seconds: float = 3.0):  # noqa: ARG001
+        assert path == "/__demo__/inc003/measurements"
+        assert control is True
+        # Advance fake monotonic time beyond the deadline during the request.
+        clock.now = phase1a_smoke.INC003_DEGRADED_WAIT_SECONDS + 1.0
+        return responses.pop(0)
+
+    monkeypatch.setattr(phase1a_smoke, "request", request)
+    with pytest.raises(AssertionError) as excinfo:
+        phase1a_smoke.wait_for_inc003_degraded_measurement()
+
+    message = str(excinfo.value)
+    assert "not observed within" in message
+    assert responses == []
+
+
+def test_inc003_smoke_accepts_degraded_measurement_before_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A request that completes before the deadline and returns degraded may succeed."""
+    clock = _install_fake_clock(monkeypatch)
+    responses = [(SUCCESS_STATUS, {"measurements": {"degraded": {"plan": "sequential"}}})]
+
+    def request(path: str, *, control: bool = False, timeout_seconds: float = 3.0):  # noqa: ARG001
+        assert path == "/__demo__/inc003/measurements"
+        assert control is True
+        # Advance time partially but remain within the deadline.
+        clock.now += 1.0
+        return responses.pop(0)
+
+    monkeypatch.setattr(phase1a_smoke, "request", request)
+    status, state = phase1a_smoke.wait_for_inc003_degraded_measurement()
+
+    assert status == SUCCESS_STATUS
+    assert state["measurements"]["degraded"]["plan"] == "sequential"
+    assert responses == []
+
+
+def test_inc003_smoke_success_assertions_are_preserved(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    trigger_result = (
+        SUCCESS_STATUS,
+        {
+            "fault_service": "user-service",
+            "downstream_service": "auth-service",
+            "service_id": "svc-004-user",
+            "downstream_service_id": "svc-005-auth",
+            "index_name": "idx_users_email",
+            "change_id": "chg-001-deploy-migration-drop-index",
+            "deployment_id": "deploy-791",
+            "commit_sha": "mno345pqr678",
+            "baseline_plan": "index",
+            "harness_rows": 200000,
+            "fixture_rows": 2500000,
+        },
+    )
+    state = {
+        "index_present": False,
+        "migration_index_present": False,
+        "plan": "sequential",
+        "table_owner": "nexus_user_reader",
+        "measurements": {
+            "baseline": {"plan": "index", "index_present": True, "median_ms": 2.0},
+            "degraded": {"plan": "sequential", "index_present": False, "median_ms": 25.0},
+        },
+        "harness_rows": 200000,
+        "fixture_rows": 2500000,
+        "samples_per_measurement": 5,
+    }
+    restored = {
+        "index_present": True,
+        "plan": "index",
+        "scenario_enabled": False,
+        "measurements": {},
+    }
+    resets: list[bool] = []
+
+    def request_with_scenario(
+        path: str, body: dict[str, object], case_id: str
+    ) -> tuple[int, dict[str, object]]:
+        assert path == "/api/v1/auth/login"
+        assert body == {"email": "user000042@example.invalid"}
+        assert case_id == "INC-003"
+        return 504, {
+            "downstream_service": "user-service",
+            "provenance": "synthetic_harness_timeout_bound",
+        }
+
+    def request(
+        path: str,
+        body: dict[str, object] | None = None,
+        *,
+        control: bool = False,
+        timeout_seconds: float = 3.0,
+    ) -> tuple[int, dict[str, object]]:
+        if path == "/__demo__/inc003/status":
+            assert body is None
+            assert control is True
+            assert timeout_seconds == phase1a_smoke.INC003_STATUS_TIMEOUT_SECONDS
+            return SUCCESS_STATUS, restored
+        assert path == "/api/v1/auth/login"
+        assert body == {"email": "user000042@example.invalid"}
+        assert control is False
+        return SUCCESS_STATUS, {"status": "authenticated"}
+
+    monkeypatch.setattr(phase1a_smoke, "request", request)
+    monkeypatch.setattr(phase1a_smoke, "request_with_scenario", request_with_scenario)
+    monkeypatch.setattr(
+        phase1a_smoke,
+        "wait_for_inc003_degraded_measurement",
+        lambda: (SUCCESS_STATUS, state),
+    )
+    monkeypatch.setattr(phase1a_smoke, "reset", lambda: resets.append(True))
+    monkeypatch.setattr(phase1a_smoke, "verify_inc003_roles", lambda: None)
+
+    phase1a_smoke.verify_inc003(trigger_result)
+
+    assert resets == [True]
+    assert "PASS INC-003" in capsys.readouterr().out
+
+
+def test_reset_allows_time_for_database_state_verification(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def request(
+        path: str,
+        body: dict[str, object],
+        *,
+        control: bool = False,
+        timeout_seconds: float = 3.0,
+    ):
+        assert path == "/__demo__/reset"
+        assert body == {}
+        assert control is True
+        assert timeout_seconds == phase1a_smoke.RESET_TIMEOUT_SECONDS
+        return SUCCESS_STATUS, {"reset": True}
+
+    monkeypatch.setattr(phase1a_smoke, "request", request)
+    phase1a_smoke.reset()
 
 
 @pytest.mark.parametrize("failing_stage", ["setup", "trigger", "verify"])

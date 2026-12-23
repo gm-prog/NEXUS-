@@ -32,6 +32,14 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 TOKEN = os.environ.get("NEXUS_DEMO_TOKEN", "local-demo-only")
+RESET_TIMEOUT_SECONDS = 60.0
+INC003_STATUS_TIMEOUT_SECONDS = 35.0
+COLLECTOR_LOG_TIMEOUT_SECONDS = 30.0
+# The 150 ms auth timeout can return before user-service records the degraded
+# measurement. Wait with one monotonic deadline and poll the existing status
+# endpoint at a modest interval so the total wait stays bounded.
+INC003_DEGRADED_WAIT_SECONDS = 15.0
+INC003_DEGRADED_POLL_INTERVAL_SECONDS = 0.5
 PROJECT_NAME = project_name(REPO_ROOT)
 COMPOSE = [
     "docker",
@@ -46,7 +54,11 @@ COMPOSE = [
 
 
 def request(
-    path: str, body: dict[str, Any] | None = None, *, control: bool = False
+    path: str,
+    body: dict[str, Any] | None = None,
+    *,
+    control: bool = False,
+    timeout_seconds: float = 3.0,
 ) -> tuple[int, dict[str, Any]]:
     data = None if body is None else json.dumps(body).encode()
     headers = {"content-type": "application/json"}
@@ -59,7 +71,7 @@ def request(
         method="POST" if data is not None else "GET",
     )
     try:
-        with urllib.request.urlopen(req, timeout=3) as response:
+        with urllib.request.urlopen(req, timeout=timeout_seconds) as response:
             return response.status, json.loads(response.read())
     except urllib.error.HTTPError as error:
         return error.code, json.loads(error.read())
@@ -79,7 +91,9 @@ def wait_ready(timeout: int = 120) -> None:
 
 
 def reset() -> None:
-    status, payload = request("/__demo__/reset", {}, control=True)
+    status, payload = request(
+        "/__demo__/reset", {}, control=True, timeout_seconds=RESET_TIMEOUT_SECONDS
+    )
     if status != 200 or payload.get("reset") is not True:
         raise AssertionError(f"reset failed: HTTP {status} {payload}")
 
@@ -150,8 +164,7 @@ def verify_inc003(trigger_result: tuple[int, dict[str, Any]]) -> None:
     assert body["downstream_service"] == "user-service", body
     assert body["provenance"] == "synthetic_harness_timeout_bound", body
 
-    status, state = request("/__demo__/inc003/status", control=True)
-    assert status == 200, state
+    status, state = wait_for_inc003_degraded_measurement()
     assert state["index_present"] is False, state
     assert state["migration_index_present"] is False, state
     assert state["plan"] == "sequential", state
@@ -168,12 +181,18 @@ def verify_inc003(trigger_result: tuple[int, dict[str, Any]]) -> None:
 
     reset()
 
-    status, restored = request("/__demo__/inc003/status", control=True)
+    status, restored = request(
+        "/__demo__/inc003/status",
+        control=True,
+        timeout_seconds=INC003_STATUS_TIMEOUT_SECONDS,
+    )
     assert status == 200, restored
     assert restored["index_present"] is True, restored
     assert restored["plan"] == "index", restored
     assert restored["scenario_enabled"] is False, restored
     assert restored["measurements"] == {}, restored
+
+    verify_inc003_roles()
 
     status, body = request("/api/v1/auth/login", {"email": "user000042@example.invalid"})
     assert status == 200 and body["status"] == "authenticated", body
@@ -181,6 +200,136 @@ def verify_inc003(trigger_result: tuple[int, dict[str, Any]]) -> None:
         "PASS INC-003 real index -> Seq Scan -> index plan transition, auth downstream "
         "timeout, and deterministic index restore"
     )
+
+
+def wait_for_inc003_degraded_measurement() -> tuple[int, dict[str, Any]]:
+    """Poll the new lightweight measurements endpoint until the degraded measurement is recorded.
+
+    The auth timeout can return while user-service is still measuring. Only a
+    missing degraded measurement is polled. Invalid responses and service
+    failures stop immediately with their status code and body.
+
+    The function polls GET /__demo__/inc003/measurements, which proxies the
+    user-service lightweight /__internal__/query/status operation without invoking
+    the expensive /__internal__/query/plan endpoint. No EXPLAIN ANALYZE or five
+    lookup samples are performed.
+    """
+    deadline = time.monotonic() + INC003_DEGRADED_WAIT_SECONDS
+    last_status: int | None = None
+    last_state: Any = None
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise AssertionError(
+                "INC-003 degraded measurement was not observed within "
+                f"{INC003_DEGRADED_WAIT_SECONDS:g}s; "
+                f"last status: HTTP {last_status} {last_state}"
+            )
+        try:
+            status, state = request(
+                "/__demo__/inc003/measurements",
+                control=True,
+                timeout_seconds=min(INC003_STATUS_TIMEOUT_SECONDS, remaining),
+            )
+        except (OSError, ValueError) as exc:
+            raise RuntimeError(
+                "INC-003 measurements request failed while waiting for the "
+                f"degraded measurement: {type(exc).__name__}: {exc}; "
+                f"last status: HTTP {last_status} {last_state}"
+            ) from exc
+        last_status, last_state = status, state
+        # Check the deadline immediately after the request returns. A response
+        # that completed after the monotonic acceptance deadline is never
+        # accepted, even if it carries a valid degraded measurement.
+        if time.monotonic() > deadline:
+            raise AssertionError(
+                "INC-003 degraded measurement was not observed within "
+                f"{INC003_DEGRADED_WAIT_SECONDS:g}s; "
+                f"last status: HTTP {last_status} {last_state}"
+            )
+        if status != 200:
+            raise AssertionError(f"INC-003 measurements request failed: HTTP {status} {state}")
+        measurements = state.get("measurements") if isinstance(state, dict) else None
+        if not isinstance(measurements, dict):
+            raise TypeError(f"INC-003 measurements response was invalid: HTTP {status} {state}")
+        if "degraded" in measurements:
+            return status, state
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(INC003_DEGRADED_POLL_INTERVAL_SECONDS, remaining))
+
+
+def verify_inc003_roles() -> None:
+    status, roles = request("/__demo__/inc003/roles", control=True)
+    assert status == 200, roles
+    reader = roles["reader"]
+    reader_expected = {
+        "role": "nexus_user_reader",
+        "superuser": False,
+        "create_db": False,
+        "create_role": False,
+        "inherit": False,
+        "bypass_rls": False,
+        "database_connect_allowed": True,
+        "schema_usage_allowed": True,
+        "schema_create_allowed": False,
+        "drop_index_function_allowed": False,
+        "restore_index_function_allowed": False,
+        "analyze_index_function_allowed": False,
+        "select_allowed": True,
+        "insert_allowed": False,
+        "update_allowed": False,
+        "delete_allowed": False,
+        "truncate_allowed": False,
+        "references_allowed": False,
+        "trigger_allowed": False,
+        "maintain_allowed": False,
+        "drop_index_denied": True,
+        "drop_table_denied": True,
+        "insert_denied": True,
+        "update_denied": True,
+        "delete_denied": True,
+        "create_table_denied": True,
+        "unrelated_ddl_denied": True,
+        "probe_rolled_back": True,
+    }
+    assert all(reader.get(key) == value for key, value in reader_expected.items()), reader
+    actor = roles["migration_actor"]
+    actor_expected = {
+        "role": "nexus_user_migrator",
+        "superuser": False,
+        "create_db": False,
+        "create_role": False,
+        "inherit": False,
+        "bypass_rls": False,
+        "owns_database": False,
+        "owned_relations": [],
+        "database_connect_allowed": True,
+        "schema_usage_allowed": True,
+        "select_allowed": False,
+        "insert_allowed": False,
+        "update_allowed": False,
+        "delete_allowed": False,
+        "maintain_allowed": False,
+        "truncate_allowed": False,
+        "references_allowed": False,
+        "trigger_allowed": False,
+        "schema_create_allowed": False,
+        "drop_index_function_allowed": True,
+        "restore_index_function_allowed": True,
+        "analyze_index_function_allowed": True,
+        "drop_table_denied": True,
+        "drop_index_denied": True,
+        "select_denied": True,
+        "insert_denied": True,
+        "update_denied": True,
+        "delete_denied": True,
+        "create_table_denied": True,
+        "unrelated_ddl_denied": True,
+        "probe_rolled_back": True,
+    }
+    assert all(actor.get(key) == value for key, value in actor_expected.items()), actor
+    print("PASS INC-003 live PostgreSQL reader/migration privileges and denied DDL/DML probes")
 
 
 def run_case(case_id: str) -> None:
@@ -283,10 +432,13 @@ def verify_collector(since: datetime) -> None:
                 capture_output=True,
                 text=True,
                 check=False,
-                timeout=5,
+                timeout=COLLECTOR_LOG_TIMEOUT_SECONDS,
             )
         except subprocess.TimeoutExpired as exc:
-            raise RuntimeError("Compose Collector log read exceeded its 5-second bound") from exc
+            raise RuntimeError(
+                "Compose Collector log read exceeded its "
+                f"{COLLECTOR_LOG_TIMEOUT_SECONDS:g}-second bound"
+            ) from exc
         if result.returncode:
             raise RuntimeError(f"Compose Collector log read failed: {result.stderr[-1000:]}")
         return result.stdout
@@ -299,6 +451,46 @@ def verify_collector(since: datetime) -> None:
         "INC-002 order-service/inventory-timeout-actor and "
         "INC-003 user-service/auth-service evidence"
     )
+
+
+def verify_database_ports_private() -> None:
+    for service in ("order-postgres", "user-postgres"):
+        containers = subprocess.run(
+            [*COMPOSE, "ps", "--quiet", service],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+        if containers.returncode or not containers.stdout.strip():
+            raise RuntimeError(
+                f"Compose container lookup failed for {service}: {containers.stderr}"
+            )
+        container_ids = containers.stdout.splitlines()
+        if len(container_ids) != 1:
+            raise RuntimeError(f"expected one {service} container, found {len(container_ids)}")
+        inspected = subprocess.run(
+            [
+                "docker",
+                "inspect",
+                "--format={{json .NetworkSettings.Ports}}",
+                container_ids[0],
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+        if inspected.returncode:
+            raise RuntimeError(
+                f"container port inspection failed for {service}: {inspected.stderr}"
+            )
+        ports = json.loads(inspected.stdout)
+        if not isinstance(ports, dict) or any(
+            bindings for bindings in ports.values() if bindings is not None
+        ):
+            raise AssertionError(f"{service} exposes a host-published port: {ports}")
+        print(f"PASS {service} PostgreSQL port is not host-published")
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -329,6 +521,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         os.environ["NEXUS_PHASE1A_URL"] = gateway_url()
         wait_ready()
+        verify_database_ports_private()
         # Set the freshness cutoff immediately before topology/scenario smoke traffic.
         smoke_started_at = datetime.now(UTC)
         if args.scenario == "all":
@@ -344,7 +537,7 @@ def main(argv: list[str] | None = None) -> int:
             verify_collector(smoke_started_at)
         print("Phase 1A smoke checks passed")
         return 0
-    except (AssertionError, RuntimeError, OSError, ValueError) as error:
+    except (AssertionError, RuntimeError, OSError, TypeError, ValueError) as error:
         details = [str(error), *getattr(error, "__notes__", [])]
         message = "Phase 1A smoke check failed: " + "\n".join(details)
         print(message, file=sys.stderr)

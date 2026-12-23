@@ -96,3 +96,28 @@
 - Compose smoke: requires Docker daemon (not available in this environment)
 - Two-project Docker isolation: requires Docker daemon (not available)
 - Hosted CI on exact PR head: pending commit and push
+
+## CI evidence correction (2026-12-16)
+
+The pending statements above describe the local verification checkpoint and were
+superseded by PR CI run
+[49866382010](https://github.com/gm-prog/NEXUS-/actions/runs/49866382010) on
+the exact then-current PR head `8b91b6fea6d46a26c6cc70313d7d4e18daa2fe59`.
+The workflow completed successfully from `2026-12-16T18:01:08Z` through
+`2026-12-16T18:03:40Z`.
+
+- `Validate (Python 3.12)`, job `153664577463`, passed. It executed Compose
+  environment validation and the Phase 1A Compose integration smoke
+  (`18:03:04Z`–`18:03:35Z`), followed by scoped stack cleanup; all three steps
+  succeeded.
+- `Validate (Python 3.11)`, job `153664578003`, passed its Python tests,
+  benchmark/CLI checks, and isolated Phase 1A application tests. Compose
+  environment validation, Compose smoke, and Compose cleanup (steps 14–16)
+  were **skipped by the workflow's Python 3.12 condition**; they were not run
+  under Python 3.11.
+- `Wheel smoke test`, job `153664578134`, passed.
+
+This CI run verifies the original P1B-004 PR head only. It does not verify
+subsequent remediation commits or replace the focused failure-injection,
+role-boundary, Compose-smoke, Collector, and Docker-isolation evidence required
+for this remediation pass.
