@@ -129,3 +129,47 @@ PR #10 remains OPEN and DRAFT. No modifications made to PR #10.
 ## 10. Remaining Blockers
 
 None. Implementation complete and verified. Awaiting Arena review before Compose repeatability testing.
+## 11. Final Corrections (2026-12-23)
+
+### Corrections applied in response to independent review
+
+1. **D1 — Wiring fix:** `wait_for_inc003_degraded_measurement()` now polls only
+   `/__demo__/inc003/measurements`, then performs exactly one final
+   `/__demo__/inc003/status` request and returns the full verification payload.
+   `verify_inc003` now receives `index_present`, `migration_index_present`,
+   `plan`, `table_owner`, `harness_rows`, `samples_per_measurement`, etc.
+
+2. **D2 — Gateway validation:** `inc003_measurements` now requires `measurements`
+   to exist and be a `dict`, and `scenario_enabled` to exist and be `type(...) is bool`.
+   Missing or wrong types return generic HTTP 502. No silent defaulting or coercion.
+
+3. **Test tautology removed:** Replaced `assert body["measurements"] == user.state.inc003_measurements or True`
+   with an exact projected-shape assertion matching `{plan, index_present, median_ms, sample_count}`.
+
+4. **Exact-boundary test added:** `test_inc003_smoke_accepts_degraded_measurement_at_exact_deadline`
+   verifies a response completing exactly at the deadline is accepted (inclusive
+   policy), complementing the existing +1s rejection test.
+
+5. **README updated:** Added `GET /__demo__/inc003/measurements` to the demo route list.
+
+### Locked verification (corrected)
+
+**Root environment (pytest 9.1.1):**
+- Interpreter: `C:\Program Files\Python312\python.exe` (Python 3.12.5)
+- Command: `python -m pytest tests/test_phase1a_smoke_cli.py`
+- Result: 29 passed, 0 failed, exit code 0
+
+**Phase 1A environment (pytest 8.4.2):**
+- Interpreter: `/tmp/phase1a_venv/Scripts/python.exe` (Python 3.12.5)
+- Command: `PYTHONPATH=src python -m pytest tests/test_scenarios.py`
+- Result: 37 passed, 0 failed, exit code 0
+
+**Ruff checks:**
+- Command: `python -m ruff check scripts/phase1a_smoke.py apps/phase1a/src/phase1a_demo/app.py apps/phase1a/tests/test_scenarios.py tests/test_phase1a_smoke_cli.py`
+- Result: All checks passed, 0 errors
+
+### Final published code summary
+- Gateway route: `GET /__demo__/inc003/measurements` — proxies only `/__internal__/query/status`, validates field types, returns generic 502 on failure.
+- Smoke helper: polls lightweight endpoint, one final full-status fetch, monotonic deadline enforcement.
+- Tests: 29 smoke CLI (incl. 1 new boundary test) + 37 scenario tests, all passing.
+- No Docker or Compose testing performed.

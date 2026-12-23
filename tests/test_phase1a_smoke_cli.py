@@ -127,21 +127,39 @@ def _install_fake_clock(monkeypatch: pytest.MonkeyPatch) -> FakeClock:
 
 def test_inc003_smoke_waits_for_degraded_measurement(monkeypatch: pytest.MonkeyPatch) -> None:
     clock = _install_fake_clock(monkeypatch)
-    responses = [(SUCCESS_STATUS, {"measurements": {"degraded": {"plan": "sequential"}}})]
+    # Two-phase: first poll measurements until degraded, then fetch full status once
+    measurements_responses = [
+        (SUCCESS_STATUS, {"measurements": {"degraded": {"plan": "sequential"}}}),
+    ]
+    status_responses = [(
+        SUCCESS_STATUS, {"index_present": True, "plan": "index", "samples_per_measurement": 5}
+    )]
+    measurements_idx = 0
+    status_idx = 0
     timeouts: list[float] = []
 
     def request(path: str, *, control: bool = False, timeout_seconds: float = 3.0):
-        assert path == "/__demo__/inc003/measurements"
+        nonlocal measurements_idx, status_idx
         assert control is True
-        timeouts.append(timeout_seconds)
-        return responses.pop(0)
+        if path == "/__demo__/inc003/measurements":
+            timeouts.append(timeout_seconds)
+            resp = measurements_responses[measurements_idx]
+            measurements_idx += 1
+            return resp
+        if path == "/__demo__/inc003/status":
+            resp = status_responses[status_idx]
+            status_idx += 1
+            return resp
+        raise AssertionError
 
     monkeypatch.setattr(phase1a_smoke, "request", request)
     status, state = phase1a_smoke.wait_for_inc003_degraded_measurement()
 
     assert status == SUCCESS_STATUS
-    assert state["measurements"]["degraded"]["plan"] == "sequential"
-    assert responses == []
+    assert state["index_present"] is True
+    assert state["plan"] == "index"
+    # After observing degraded, one full status fetch occurred
+    assert status_idx == 1
     expected_timeout = min(
         phase1a_smoke.INC003_STATUS_TIMEOUT_SECONDS,
         phase1a_smoke.INC003_DEGRADED_WAIT_SECONDS,
@@ -161,28 +179,45 @@ def test_inc003_smoke_polls_until_degraded_measurement_appears(
             "degraded": {"plan": "sequential"},
         }
     }
-    responses = [
+    status_after_degraded = {"index_present": True, "plan": "index", "samples_per_measurement": 5}
+    measurements_responses = [
         (SUCCESS_STATUS, baseline),
         (SUCCESS_STATUS, baseline),
         (SUCCESS_STATUS, degraded),
     ]
+    status_responses = [(SUCCESS_STATUS, status_after_degraded)]
+    measurements_idx = 0
+    status_idx = 0
 
     def request(path: str, *, control: bool = False, timeout_seconds: float = 3.0):
-        assert path == "/__demo__/inc003/measurements"
+        nonlocal measurements_idx, status_idx
         assert control is True
-        assert timeout_seconds <= phase1a_smoke.INC003_STATUS_TIMEOUT_SECONDS
-        return responses.pop(0)
+        if path == "/__demo__/inc003/measurements":
+            assert timeout_seconds <= phase1a_smoke.INC003_STATUS_TIMEOUT_SECONDS
+            resp = measurements_responses[measurements_idx]
+            measurements_idx += 1
+            return resp
+        if path == "/__demo__/inc003/status":
+            resp = status_responses[status_idx]
+            status_idx += 1
+            return resp
+        raise AssertionError
 
     monkeypatch.setattr(phase1a_smoke, "request", request)
     status, state = phase1a_smoke.wait_for_inc003_degraded_measurement()
 
     assert status == SUCCESS_STATUS
-    assert state["measurements"]["degraded"]["plan"] == "sequential"
-    assert responses == []
-    assert (
-        clock.sleeps
-        == [phase1a_smoke.INC003_DEGRADED_POLL_INTERVAL_SECONDS] * DEGRADED_POLLS_BEFORE_SUCCESS
+    assert state["index_present"] is True
+    assert state["plan"] == "index"
+    # After observing degraded, one full status fetch occurred
+    assert status_idx == 1
+    assert all(
+        sleep <= phase1a_smoke.INC003_DEGRADED_POLL_INTERVAL_SECONDS for sleep in clock.sleeps
     )
+    # Two sleeps before degraded measurement was observed.
+    assert clock.sleeps == [
+        phase1a_smoke.INC003_DEGRADED_POLL_INTERVAL_SECONDS
+    ] * DEGRADED_POLLS_BEFORE_SUCCESS
 
 
 def test_inc003_smoke_measurement_wait_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -327,26 +362,78 @@ def test_inc003_smoke_rejects_late_degraded_measurement(
     assert responses == []
 
 
-def test_inc003_smoke_accepts_degraded_measurement_before_deadline(
+def test_inc003_smoke_accepts_degraded_measurement_at_exact_deadline(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A request that completes before the deadline and returns degraded may succeed."""
+    """A request that completes exactly at the deadline is accepted (inclusive policy)."""
     clock = _install_fake_clock(monkeypatch)
-    responses = [(SUCCESS_STATUS, {"measurements": {"degraded": {"plan": "sequential"}}})]
+    measurements_responses = [(
+        SUCCESS_STATUS, {"measurements": {"degraded": {"plan": "sequential"}}}
+    )]
+    status_responses = [(
+        SUCCESS_STATUS, {"index_present": True, "plan": "index", "samples_per_measurement": 5}
+    )]
+    measurements_idx = 0
+    status_idx = 0
 
     def request(path: str, *, control: bool = False, timeout_seconds: float = 3.0):  # noqa: ARG001
-        assert path == "/__demo__/inc003/measurements"
+        nonlocal measurements_idx, status_idx
         assert control is True
-        # Advance time partially but remain within the deadline.
-        clock.now += 1.0
-        return responses.pop(0)
+        # Advance fake monotonic time to exactly the deadline during the request.
+        clock.now = phase1a_smoke.INC003_DEGRADED_WAIT_SECONDS
+        if path == "/__demo__/inc003/measurements":
+            resp = measurements_responses[measurements_idx]
+            measurements_idx += 1
+            return resp
+        if path == "/__demo__/inc003/status":
+            resp = status_responses[status_idx]
+            status_idx += 1
+            return resp
+        raise AssertionError
 
     monkeypatch.setattr(phase1a_smoke, "request", request)
     status, state = phase1a_smoke.wait_for_inc003_degraded_measurement()
 
     assert status == SUCCESS_STATUS
-    assert state["measurements"]["degraded"]["plan"] == "sequential"
-    assert responses == []
+    assert state["index_present"] is True
+    assert state["plan"] == "index"
+
+
+def test_inc003_smoke_accepts_degraded_measurement_before_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A request that completes before the deadline and returns degraded may succeed."""
+    clock = _install_fake_clock(monkeypatch)
+    measurements_responses = [(
+        SUCCESS_STATUS, {"measurements": {"degraded": {"plan": "sequential"}}}
+    )]
+    status_responses = [(
+        SUCCESS_STATUS, {"index_present": True, "plan": "index", "samples_per_measurement": 5}
+    )]
+    measurements_idx = 0
+    status_idx = 0
+
+    def request(path: str, *, control: bool = False, timeout_seconds: float = 3.0):  # noqa: ARG001
+        nonlocal measurements_idx, status_idx
+        assert control is True
+        # Advance time partially but remain within the deadline.
+        clock.now += 1.0
+        if path == "/__demo__/inc003/measurements":
+            resp = measurements_responses[measurements_idx]
+            measurements_idx += 1
+            return resp
+        if path == "/__demo__/inc003/status":
+            resp = status_responses[status_idx]
+            status_idx += 1
+            return resp
+        raise AssertionError
+
+    monkeypatch.setattr(phase1a_smoke, "request", request)
+    status, state = phase1a_smoke.wait_for_inc003_degraded_measurement()
+
+    assert status == SUCCESS_STATUS
+    assert state["index_present"] is True
+    assert state["plan"] == "index"
 
 
 def test_inc003_smoke_success_assertions_are_preserved(

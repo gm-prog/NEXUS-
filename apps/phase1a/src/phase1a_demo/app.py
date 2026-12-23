@@ -1657,10 +1657,20 @@ def create_app(
                 return JSONResponse(
                     {"error": "inc003_measurement_status_unavailable"}, status_code=502
                 )
+            measurements = status_body.get("measurements")
+            if not isinstance(measurements, dict):
+                return JSONResponse(
+                    {"error": "inc003_measurement_status_unavailable"}, status_code=502
+                )
+            scenario_enabled = status_body.get("scenario_enabled")
+            if not isinstance(scenario_enabled, bool):
+                return JSONResponse(
+                    {"error": "inc003_measurement_status_unavailable"}, status_code=502
+                )
             return JSONResponse(
                 {
-                    "measurements": status_body.get("measurements", {}),
-                    "scenario_enabled": bool(status_body.get("scenario_enabled", False)),
+                    "measurements": measurements,
+                    "scenario_enabled": scenario_enabled,
                 }
             )
 

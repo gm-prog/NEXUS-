@@ -36,8 +36,8 @@ RESET_TIMEOUT_SECONDS = 60.0
 INC003_STATUS_TIMEOUT_SECONDS = 35.0
 COLLECTOR_LOG_TIMEOUT_SECONDS = 30.0
 # The 150 ms auth timeout can return before user-service records the degraded
-# measurement. Wait with one monotonic deadline and poll the existing status
-# endpoint at a modest interval so the total wait stays bounded.
+# measurement. Wait with one monotonic deadline and poll the lightweight
+# measurements endpoint at a modest interval so the total wait stays bounded.
 INC003_DEGRADED_WAIT_SECONDS = 15.0
 INC003_DEGRADED_POLL_INTERVAL_SECONDS = 0.5
 PROJECT_NAME = project_name(REPO_ROOT)
@@ -253,7 +253,20 @@ def wait_for_inc003_degraded_measurement() -> tuple[int, dict[str, Any]]:
         if not isinstance(measurements, dict):
             raise TypeError(f"INC-003 measurements response was invalid: HTTP {status} {state}")
         if "degraded" in measurements:
-            return status, state
+            # Fetch the full /__demo__/inc003/status once so verify_inc003
+            # receives the complete payload (index_present, plan, table_owner,
+            # harness_rows, samples_per_measurement, etc.) without polling it.
+            status, full_state = request(
+                "/__demo__/inc003/status",
+                control=True,
+                timeout_seconds=INC003_STATUS_TIMEOUT_SECONDS,
+            )
+            if status != 200 or not isinstance(full_state, dict):
+                raise AssertionError(
+                    f"INC-003 full status fetch failed after degraded measurement: "
+                    f"HTTP {status} {full_state}"
+                )
+            return status, full_state
         remaining = deadline - time.monotonic()
         if remaining > 0:
             time.sleep(min(INC003_DEGRADED_POLL_INTERVAL_SECONDS, remaining))

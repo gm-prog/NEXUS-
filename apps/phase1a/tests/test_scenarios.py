@@ -1112,13 +1112,15 @@ def test_inc003_measurements_route_returns_measurement_dict() -> None:
             )
             assert response.status_code == 200, response.text
             body = response.json()
-            assert body["measurements"] == user.state.inc003_measurements or True
-            measurements = body.get("measurements")
-            assert isinstance(measurements, dict)
-            assert "baseline" in measurements
-            assert measurements["baseline"]["plan"] == "index"
-            assert measurements["baseline"]["median_ms"] == 2.0
-            assert isinstance(body.get("scenario_enabled"), bool)
+            assert body["measurements"] == {
+                "baseline": {
+                    "plan": "index",
+                    "index_present": True,
+                    "median_ms": 2.0,
+                    "sample_count": 5,
+                }
+            }
+            assert body["scenario_enabled"] is False
         finally:
             await gateway.aclose()
             await client.aclose()
