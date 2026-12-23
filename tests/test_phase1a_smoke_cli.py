@@ -339,6 +339,135 @@ def test_inc003_smoke_status_request_exception_keeps_diagnostics(
     assert clock.sleeps == []
 
 
+@pytest.mark.parametrize(
+    ("final_status_response", "expected_exception", "expected_message"),
+    [
+        pytest.param(
+            (502, {"error": "inc003_measurement_status_unavailable", "detail": "leak-502"}),
+            AssertionError,
+            "INC-003 full status fetch failed after degraded measurement: HTTP 502",
+            id="http_502",
+        ),
+        pytest.param(
+            (200, ["not", "a", "dictionary"]),
+            AssertionError,
+            "INC-003 full status fetch failed after degraded measurement: HTTP 200",
+            id="non_dict_payload",
+        ),
+        pytest.param(
+            None,
+            StatusTransportError,
+            "connection reset",
+            id="transport_exception",
+        ),
+    ],
+)
+def test_inc003_smoke_final_full_status_failures_abort(
+    final_status_response: tuple[int, object] | None,
+    expected_exception: type[Exception],
+    expected_message: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = _install_fake_clock(monkeypatch)
+    paths: list[str] = []
+    status_timeouts: list[float] = []
+
+    def request(
+        path: str,
+        *,
+        control: bool = False,
+        timeout_seconds: float = 3.0,
+    ) -> tuple[int, object]:
+        assert control is True
+        paths.append(path)
+        if path == "/__demo__/inc003/measurements":
+            return SUCCESS_STATUS, {"measurements": {"degraded": {"plan": "sequential"}}}
+        if path == "/__demo__/inc003/status":
+            status_timeouts.append(timeout_seconds)
+            if final_status_response is None:
+                raise StatusTransportError
+            return final_status_response
+        raise AssertionError
+
+    monkeypatch.setattr(phase1a_smoke, "request", request)
+    with pytest.raises(expected_exception) as excinfo:
+        phase1a_smoke.wait_for_inc003_degraded_measurement()
+
+    assert expected_message in str(excinfo.value)
+    assert paths == ["/__demo__/inc003/measurements", "/__demo__/inc003/status"]
+    assert status_timeouts == [phase1a_smoke.INC003_STATUS_TIMEOUT_SECONDS]
+    assert clock.sleeps == []
+
+
+def test_inc003_verify_does_not_emit_pass_when_final_status_fails(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    clock = _install_fake_clock(monkeypatch)
+    trigger_result = (
+        SUCCESS_STATUS,
+        {
+            "fault_service": "user-service",
+            "downstream_service": "auth-service",
+            "service_id": "svc-004-user",
+            "downstream_service_id": "svc-005-auth",
+            "index_name": "idx_users_email",
+            "change_id": "chg-001-deploy-migration-drop-index",
+            "deployment_id": "deploy-791",
+            "commit_sha": "mno345pqr678",
+            "baseline_plan": "index",
+            "harness_rows": 200000,
+            "fixture_rows": 2500000,
+        },
+    )
+    paths: list[str] = []
+    resets: list[bool] = []
+
+    def request(
+        path: str,
+        body: dict[str, object] | None = None,
+        *,
+        control: bool = False,
+        timeout_seconds: float = 3.0,
+    ) -> tuple[int, object]:
+        assert body is None
+        assert control is True
+        paths.append(path)
+        if path == "/__demo__/inc003/measurements":
+            return SUCCESS_STATUS, {"measurements": {"degraded": {"plan": "sequential"}}}
+        if path == "/__demo__/inc003/status":
+            assert timeout_seconds == phase1a_smoke.INC003_STATUS_TIMEOUT_SECONDS
+            return 502, {"error": "inc003_measurement_status_unavailable"}
+        raise AssertionError
+
+    def request_with_scenario(
+        path: str, body: dict[str, object], case_id: str
+    ) -> tuple[int, dict[str, object]]:
+        assert path == "/api/v1/auth/login"
+        assert body == {"email": "user000042@example.invalid"}
+        assert case_id == "INC-003"
+        return 504, {
+            "downstream_service": "user-service",
+            "provenance": "synthetic_harness_timeout_bound",
+        }
+
+    monkeypatch.setattr(phase1a_smoke, "request", request)
+    monkeypatch.setattr(phase1a_smoke, "request_with_scenario", request_with_scenario)
+    monkeypatch.setattr(phase1a_smoke, "reset", lambda: resets.append(True))
+    monkeypatch.setattr(phase1a_smoke, "verify_inc003_roles", lambda: None)
+
+    with pytest.raises(AssertionError) as excinfo:
+        phase1a_smoke.verify_inc003(trigger_result)
+
+    assert "INC-003 full status fetch failed after degraded measurement: HTTP 502" in str(
+        excinfo.value
+    )
+    assert paths == ["/__demo__/inc003/measurements", "/__demo__/inc003/status"]
+    assert resets == []
+    assert clock.sleeps == []
+    assert "PASS INC-003" not in capsys.readouterr().out
+
+
 def test_inc003_smoke_rejects_late_degraded_measurement(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

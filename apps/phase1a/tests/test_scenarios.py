@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from typing import Any, Self
 
 import httpx
+import pytest
 from fastapi import FastAPI
 from opentelemetry.sdk._logs.export import InMemoryLogExporter, LogExporter
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
@@ -1175,6 +1176,69 @@ def test_inc003_measurements_route_downstream_failure_returns_502() -> None:
             assert "error" in body
         finally:
             router.failures.remove(("user-service", "/__internal__/query/status"))
+            await gateway.aclose()
+            await client.aclose()
+            for app in apps.values():
+                app.state.telemetry.shutdown()
+
+    run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("upstream_body", "marker"),
+    [
+        pytest.param(
+            b'{"scenario_enabled":true,"upstream_marker":"leak-001"}',
+            "leak-001",
+            id="missing_measurements",
+        ),
+        pytest.param(
+            b'{"measurements":["leak-002"],"scenario_enabled":true}',
+            "leak-002",
+            id="measurements_not_dict",
+        ),
+        pytest.param(
+            b'{"measurements":{"leak-003":{}}}',
+            "leak-003",
+            id="missing_scenario_enabled",
+        ),
+        pytest.param(
+            b'{"measurements":{},"scenario_enabled":"leak-004"}',
+            "leak-004",
+            id="scenario_enabled_not_bool",
+        ),
+        pytest.param(
+            b'["leak-005"]',
+            "leak-005",
+            id="upstream_json_not_object",
+        ),
+        pytest.param(
+            b"not-json-leak-006",
+            "not-json-leak-006",
+            id="invalid_upstream_json",
+        ),
+    ],
+)
+def test_inc003_measurements_route_rejects_malformed_upstream(
+    upstream_body: bytes,
+    marker: str,
+) -> None:
+    """Malformed upstream responses return only the generic HTTP 502 error."""
+
+    async def scenario() -> None:
+        apps, router, client = await environment()
+        router.response_bodies[("user-service", "/__internal__/query/status")] = upstream_body
+        gateway = httpx.AsyncClient(transport=httpx.ASGITransport(app=apps["api-gateway"]))
+        auth = {"authorization": "Bearer unit-test-token"}
+        try:
+            response = await gateway.get(
+                "http://gateway/__demo__/inc003/measurements", headers=auth
+            )
+            assert response.status_code == 502, response.text
+            assert response.json() == {"error": "inc003_measurement_status_unavailable"}
+            assert set(response.json()) == {"error"}
+            assert marker not in response.text
+        finally:
             await gateway.aclose()
             await client.aclose()
             for app in apps.values():
