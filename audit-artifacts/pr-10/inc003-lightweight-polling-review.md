@@ -49,9 +49,18 @@ this report to the review branch does not modify PR #10.
   `type(...) is bool` to the implemented
   `isinstance(scenario_enabled, bool)` check in
   `apps/phase1a/src/phase1a_demo/app.py`.
-- **ARENA-005 — FIXED.** Reproduced separate locked environments with `uv` and
-  recorded exact interpreters, versions, and commands in Section 5.1. Lockfiles
-  were not modified and no packages were manually installed or upgraded.
+- **ARENA-005 — FIXED (evidence reconciled 2026-12-23; see Section 5.2).**
+  The initial remediation report overstated ARENA-005 as FIXED because its
+  environment provenance was incomplete: `/tmp/nexus-pr10-phase1a-venv` is
+  sync-only evidence with no passing test result explicitly tied to it;
+  `/tmp/nexus-pr10-p1a-native-venv` has 43 passing tests recorded but its exact
+  creating sync command was not recorded; the pre-existing Windows `.venv` is
+  supplemental evidence only; and the WSL `/mnt/c` result of 42 passed and 1
+  timing-sensitive failure is preserved as recorded. The fresh native-Linux
+  reproduction from committed source `a900b563e13f93ff72c6dec999c0fe16192786a8`
+  with matching lockfile SHA-256 and a complete sync-to-test evidence chain in
+  Section 5.2 produced **43 passed, exit code 0**. Lockfiles were not modified
+  and no packages were manually installed or upgraded.
 
 ## 2. Gateway Route Contract
 
@@ -184,6 +193,11 @@ local verification results, not CI results.
 
 ### 5.1 Remediation locked verification (2026-12-23, on top of `b78db6e`)
 
+> **Provenance reconciliation (2026-12-23):** the earlier Phase 1A environment
+> records in this subsection are retained as historical evidence, and their
+> evidence limits are explicitly identified below and in Section 5.2. The fresh,
+> fully traceable native-Linux reproduction is recorded in Section 5.2.
+
 All results below are **local verification results** recorded for this
 remediation; they are **not CI results**.
 
@@ -208,6 +222,8 @@ remediation; they are **not CI results**.
   - **Interpreter:** `/tmp/nexus-pr10-phase1a-venv/bin/python`
   - **Python:** 3.12.16
   - **pytest:** 8.4.2 (separate from root `.venv`)
+  - **Evidence status:** sync-only evidence; no passing test result is
+    explicitly tied to `/tmp/nexus-pr10-phase1a-venv` in this report.
   - **Native-copy check:** copied `apps/phase1a` to
     `/tmp/nexus-pr10-p1a-native` excluding virtualenv/cache directories, verified
     `uv.lock` SHA-256 matched
@@ -216,17 +232,23 @@ remediation; they are **not CI results**.
     `PYTHONPATH=src python -m pytest tests/test_scenarios.py` from the copy:
     **43 passed, 0 failed, exit code 0** (`31.60s`). Interpreter
     `/tmp/nexus-pr10-p1a-native-venv/bin/python`, Python 3.12.16, pytest 8.4.2.
+  - **Evidence status:** the 43-passing result is recorded for
+    `/tmp/nexus-pr10-p1a-native-venv`, but the exact sync command that created
+    that environment was not recorded and is not reconstructed from memory.
   - **Project-directory Windows check:** existing separate `apps/phase1a/.venv`
     (interpreter `C:\Users\deysa\NEXUS-p1b004\apps\phase1a\.venv\Scripts\python.exe`,
     Python 3.12.5, pytest 8.4.2), command
     `PYTHONPATH=src python -m pytest tests/test_scenarios.py` from
     `apps/phase1a`: **43 passed, 0 failed, exit code 0** (`15.09s`).
+  - **Evidence status:** pre-existing Windows `.venv` is supplemental evidence
+    only; it is not proof of a fresh locked sync.
   - **WSL filesystem note:** running the fresh WSL locked environment directly
     against the `/mnt/c` checkout produced 42 passed and 1 failure in the
     pre-existing timing-sensitive `test_inc003_real_plan_transition_auth_timeout_and_reset`
     (`KeyError: 'degraded'`); the byte-identical source and lockfile on the
     native Linux copy and the project-directory Windows run both passed 43/43.
-    No production code was changed.
+    No production code was changed. This historical WSL result is preserved and
+    not hidden or reclassified.
 - **Ruff checks (root locked environment):**
   - **Version:** `ruff 0.17.0`
   - **Command:** `python -m ruff check scripts/phase1a_smoke.py apps/phase1a/src/phase1a_demo/app.py apps/phase1a/tests/test_scenarios.py tests/test_phase1a_smoke_cli.py`
@@ -236,6 +258,98 @@ remediation; they are **not CI results**.
     `tests/test_phase1a_smoke_cli.py` (lines 134, 217, 499, 536); the
     remediation's added lines are not flagged, and unrelated formatting was left
     unchanged.
+
+### 5.2 ARENA-005 evidence reconciliation and fresh native-Linux reproduction (2026-12-23)
+
+All results below are **local verification results**; they are **not CI
+results**. This run is the complete provenance chain for ARENA-005.
+
+#### Committed source and native copy
+
+- **Committed source:** review branch HEAD
+  `a900b563e13f93ff72c6dec999c0fe16192786a8`, verified locally and remotely
+  before copying; worktree and index clean.
+- **Source archive command (Windows `git`):**
+  `git archive --format=tar HEAD apps/phase1a -o "C:\Users\deysa\AppData\Local\Temp\opencode\nexus-pr10-arena005-phase1a-a900b56.tar"`
+  (exit 0; archive SHA-256
+  `bead950ba5c0f3cdda836de02aee1b7fd8cdab8226dd471faeffa7fbc0984ca9`).
+  Windows `git` was used because WSL `git` cannot resolve this Windows
+  worktree's `.git` gitdir pointer; the failed WSL attempt stopped before creating
+  either target path, and both target paths were verified absent before the
+  fresh run.
+- **Fresh paths:** `/tmp/nexus-pr10-arena005-native-20261223` (native copy) and
+  `/tmp/nexus-pr10-arena005-native-20261223-venv` (environment); neither existed
+  before creation, and no existing environment was overwritten or deleted.
+- **Extraction command (in WSL):**
+  `NATIVE_COPY=/tmp/nexus-pr10-arena005-native-20261223; ARCHIVE=/mnt/c/Users/deysa/AppData/Local/Temp/opencode/nexus-pr10-arena005-phase1a-a900b56.tar; mkdir -p "$NATIVE_COPY" && tar -xf "$ARCHIVE" -C "$NATIVE_COPY" --strip-components=2`
+  (exit 0).
+- **Lockfile SHA-256 verification:**
+  - Expected: `7fb7cf4440a322a4f207b9301b4a8711f55050ee3e83f7673890d1b921aa8cec`
+  - Source worktree `apps/phase1a/uv.lock` (clean at `a900b56`): `7fb7cf4440a322a4f207b9301b4a8711f55050ee3e83f7673890d1b921aa8cec`
+  - Copied lockfile before run: `7fb7cf4440a322a4f207b9301b4a8711f55050ee3e83f7673890d1b921aa8cec`
+  - Copied lockfile after run: `7fb7cf4440a322a4f207b9301b4a8711f55050ee3e83f7673890d1b921aa8cec`
+  - All hashes matched; the lockfile was not edited or regenerated.
+
+#### Locked sync and interpreter
+
+- **Working directory:** `/tmp/nexus-pr10-arena005-native-20261223`
+- **Exact environment setup and commands:**
+  ```bash
+  cd /tmp/nexus-pr10-arena005-native-20261223
+  export UV_PROJECT_ENVIRONMENT=/tmp/nexus-pr10-arena005-native-20261223-venv
+  uv --version
+  uv lock --check
+  uv sync --locked --group dev
+  ```
+- **Observed toolchain:** `uv 0.13.0 (x86_64-unknown-linux-gnu)`; `uv --version`
+  exit 0; `uv lock --check` exit 0; `uv sync --locked --group dev` exit 0.
+- **Sync result:** installed 39 packages, including `pytest==8.4.2` and
+  `nexus-phase1a-demo==0.1.0` from
+  `file:///tmp/nexus-pr10-arena005-native-20261223`.
+- **Environment path:** `/tmp/nexus-pr10-arena005-native-20261223-venv`
+- **Interpreter (absolute path):**
+  `/tmp/nexus-pr10-arena005-native-20261223-venv/bin/python`
+- **Interpreter metadata command:**
+  `/tmp/nexus-pr10-arena005-native-20261223-venv/bin/python -c 'import sys, pytest; print("interpreter:", sys.executable); print("python:", sys.version); print("pytest:", pytest.__version__)'`
+- **Interpreter metadata output:** `interpreter:
+  /tmp/nexus-pr10-arena005-native-20261223-venv/bin/python`; `python: 3.12.16
+  (main, Nov 11 2026, 00:15:59) [Clang 23.1.3 ]`; `pytest: 8.4.2` (exit 0).
+
+#### Test run and result
+
+- **Exact pytest command (absolute environment interpreter):**
+  ```bash
+  cd /tmp/nexus-pr10-arena005-native-20261223
+  PYTHONPATH=src /tmp/nexus-pr10-arena005-native-20261223-venv/bin/python -m pytest tests/test_scenarios.py
+  ```
+- **Observed result:** `collected 43 items`; `43 passed in 13.21s`;
+  **test process exit code 0** (`PYTEST_EXIT:0`, `RESULT_EXIT:0`). Wrapper elapsed
+  time: `15.39s`.
+- **Post-run lockfile verification:** copied `uv.lock` SHA-256 remained
+  `7fb7cf4440a322a4f207b9301b4a8711f55050ee3e83f7673890d1b921aa8cec`.
+- No application/test code, dependency, or lockfile changes were made.
+
+#### Explicit distinction from earlier environment records
+
+- **`/tmp/nexus-pr10-phase1a-venv`:** a successful sync was recorded
+  (`UV_PROJECT_ENVIRONMENT=/tmp/nexus-pr10-phase1a-venv uv sync --project apps/phase1a --locked --group dev`,
+  exit 0), but **no passing test result is explicitly tied to this interpreter**;
+  treat it as sync-only evidence.
+- **`/tmp/nexus-pr10-p1a-native-venv`:** 43 passing tests were recorded, but the
+  **exact sync command that created this environment is missing**; it is not
+  reconstructed from memory and does not by itself provide a complete locked-sync
+  chain.
+- **Pre-existing Windows `apps/phase1a/.venv`:** supplemental evidence only, not
+  proof of a fresh locked sync.
+- **Historical WSL `/mnt/c` direct run:** preserved as 42 passed and 1
+  timing-sensitive failure in
+  `test_inc003_real_plan_transition_auth_timeout_and_reset` (`KeyError: 'degraded'`);
+  it is not hidden or reclassified.
+
+The Section 5.2 environment and run are the only records in this report with the
+complete chain from committed source through matching lockfile, exact locked
+sync, absolute interpreter, package versions, exact pytest command, and observed
+result. ARENA-005 is marked **FIXED** on that basis.
 
 ## 6. Publication and Evidence Status
 
@@ -266,6 +380,18 @@ remediation; they are **not CI results**.
 - **Independent Arena review:** not started or requested by this remediation;
   pending
 - **PR #10:** still OPEN, DRAFT, unmerged; head remains
+  `feat/phase-1b-004-inc003-index-drop` at
+  `8b91b6fea6d46a26c6cc70313d7d4e18daa2fe59`
+
+### ARENA-005 evidence-reconciliation publication (2026-12-23)
+
+- **Base:** `a900b563e13f93ff72c6dec999c0fe16192786a8`
+- **Publication:** one report-only commit on
+  `review/pr10-inc003-lightweight-polling-20261223` on top of `a900b56...`,
+  changing only `audit-artifacts/pr-10/inc003-lightweight-polling-review.md`
+- **GitHub Actions:** no CI run is claimed for this evidence-reconciliation
+  commit; Section 5.2 is local verification only
+- **PR #10:** unchanged; still OPEN, DRAFT, unmerged, with head
   `feat/phase-1b-004-inc003-index-drop` at
   `8b91b6fea6d46a26c6cc70313d7d4e18daa2fe59`
 
@@ -359,7 +485,8 @@ delta against the PR #10 baseline remains 9 paths as recorded in Section 7.1.
    `apps/phase1a/compose.yaml` healthcheck timeout changes from `c379425`
    therefore remain unverified at runtime by this report.
 3. No GitHub Actions run was found for corrective commit `05178c0`, and no CI
-   run is claimed for the remediation commit on top of `b78db6e`; test and Ruff
+   run is claimed for the remediation commit on top of `b78db6e` or the
+   ARENA-005 evidence-reconciliation commit on top of `a900b56`; test and Ruff
    results are local verification only.
 4. Independent Arena re-review has not been requested or performed; it remains
    pending.
